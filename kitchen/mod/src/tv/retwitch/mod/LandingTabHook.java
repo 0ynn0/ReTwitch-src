@@ -122,6 +122,7 @@ public final class LandingTabHook {
     private static final String[] FEED_PAGES = {"following-panel", "live-feed-page", "clips-feed-page"};
 
     public static void systemPipChanged(Activity activity, boolean inPip) {
+        PlayerHook.onPipChanged(activity, inPip);
         pipExit = inPip ? null : new PipFeedWatch(activity);
     }
 

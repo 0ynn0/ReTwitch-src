@@ -189,25 +189,32 @@ public final class EmoteChatHook {
             int end = i;
 
             String word = text.substring(start, end);
-            if (modifiersOn && EmoteModifiers.prefix(word) != 0 && modifiesNextEmote(text, end, channelId, sender)) {
-                // "w! KEKW": drawn with KEKW's group; standalone it showed as an emote until KEKW's image landed.
+            if (TrailingGroup.reservedModifier(word, modifiersOn)) {
                 continue;
             }
-            boolean giantWord = start == giantStart;
-            // FFZ:GE on a Twitch emote: our own span replaces Twitch's.
-            Emote nativeGiant = giantWord ? nativeEmote(original, start, end) : null;
-            Emote emote = nativeGiant != null ? nativeGiant : lookup(word, channelId, sender);
-            if (emote == null || (hasBlockingSpan(original, start, end)
-                    && !(giantWord && (nativeGiant != null || isOwnNormalEmote(original, start, end))
-                    && EmoteImageCache.getIfReady(emote.imageUrl) != null))) {
+            Spanned current = builder != null ? builder : original;
+            EmoteSpan previous = null;
+            for (EmoteSpan span : current.getSpans(start, end, EmoteSpan.class)) {
+                if (current.getSpanStart(span) == start && current.getSpanEnd(span) == end) {
+                    previous = span;
+                }
+            }
+            // ReplayChat also uses EmoteSpan for native replay images, without an injectable group.
+            if (previous != null && previous.emote == null) continue;
+            boolean giantWord = start == giantStart || previous != null && previous.giant;
+            Emote nativeBase = previous != null && previous.nativeBase ? previous.emote
+                    : nativeEmote(current, start, end);
+            // The body builder knows the sender even for /me, which has no "name: " in the bound row.
+            String owner = sender == null && previous != null ? previous.sender : sender;
+            Emote emote = nativeBase != null ? nativeBase : lookup(word, channelId, owner);
+            if (emote == null || (hasBlockingSpan(current, start, end)
+                    && !(previous != null && ownBaseOnly(current, start, end, previous))
+                    && !(nativeBase != null && previous == null && nativeBaseOnly(current, start, end)))) {
                 continue;
             }
 
             int flags = 0;
             int groupStart = start;
-            // Modifiers / zero-width overlays drawn standalone by an earlier pass (the base wasn't
-            // known or ready yet): taken back into the group.
-            List<int[]> absorbed = null;
             if (modifiersOn) {
                 // Prefix modifiers: consecutive "x!" words right before the emote.
                 int scan = start;
@@ -224,24 +231,15 @@ public final class EmoteChatHook {
                     if (flag == 0) {
                         break;
                     }
-                    if (hasBlockingSpan(original, ws, we)) {
-                        if (!isOwnNormalEmote(original, ws, we)) {
+                    if (hasBlockingSpan(current, ws, we)) {
+                        if (!isOwnNormalEmote(current, ws, we)
+                                && !(previous != null && canAbsorb(current, ws, we))) {
                             break;
                         }
-                        if (absorbed == null) {
-                            absorbed = new ArrayList<>(2);
-                        }
-                        absorbed.add(new int[]{ws, we});
                     }
                     flags |= flag;
                     groupStart = ws;
                     scan = ws;
-                }
-                if ((flags & EmoteModifiers.ZERO_SPACE) != 0) {
-                    // z!: glue the emote to whatever precedes it.
-                    while (groupStart > 0 && Character.isWhitespace(text.charAt(groupStart - 1))) {
-                        groupStart--;
-                    }
                 }
             }
 
@@ -251,50 +249,26 @@ public final class EmoteChatHook {
             // from ever being drawn as a standalone emote just because its base
             // image hadn't downloaded yet -- which would then permanently block
             // them from merging once the base arrived.
-            List<Emote> overlays = null;
-            int groupEnd = end;
-            int scan = end;
-            while (true) {
-                while (scan < length && Character.isWhitespace(text.charAt(scan))) {
-                    scan++;
-                }
-                int ws = scan;
-                while (scan < length && !Character.isWhitespace(text.charAt(scan))) {
-                    scan++;
-                }
-                int we = scan;
-                if (ws == we) {
-                    break;
-                }
-                String next = text.substring(ws, we);
-                int flag = modifiersOn ? EmoteModifiers.suffix(next) : 0;
-                if (hasBlockingSpan(original, ws, we)) {
-                    Emote own = isOwnNormalEmote(original, ws, we) ? lookup(next, channelId, sender) : null;
-                    if (own == null || (!own.zeroWidth && flag == 0)) {
-                        break;
-                    }
-                    if (absorbed == null) {
-                        absorbed = new ArrayList<>(2);
-                    }
-                    absorbed.add(new int[]{ws, we});
-                }
-                if (flag != 0) {
-                    flags |= flag;
-                    groupEnd = we;
-                    continue;
-                }
-                Emote overlay = lookup(next, channelId, sender);
-                if (overlay == null || !overlay.zeroWidth) {
-                    break;
-                }
-                if (overlays == null) {
-                    overlays = new ArrayList<>(2);
-                }
-                overlays.add(overlay);
-                groupEnd = we;
+            TrailingGroup trailing = new TrailingGroup(text, end, modifiersOn,
+                    wordToFind -> lookup(wordToFind, channelId, owner),
+                    (ws, we) -> canAbsorb(current, ws, we));
+            List<Emote> overlays = trailing.overlays.isEmpty() ? null : trailing.overlays;
+            flags |= trailing.flags.get(0);
+            int groupEnd = trailing.end;
+            boolean sameBase = previous != null && previous.giant == giantWord
+                    && emote.imageUrl.equals(previous.emote.imageUrl);
+            if (sameBase && previous.sameGroup(groupStart, groupEnd, flags, trailing)) {
+                i = groupEnd;
+                continue;
             }
 
-            Drawable baseDrawable = EmoteImageCache.getIfReady(emote.imageUrl);
+            if (nativeBase != null && previous == null && !giantWord && flags == 0 && overlays == null) {
+                continue;
+            }
+            // Twitch only loads its placeholder while its own span is present. Keep it until
+            // our CDN image is ready, just as for giant Twitch emotes.
+            Drawable rawBase = sameBase ? previous.rawBase : EmoteImageCache.getIfReady(emote.imageUrl);
+            Drawable baseDrawable = rawBase;
             if (giantWord && baseDrawable != null) {
                 baseDrawable = new GiantDrawable(baseDrawable, emote.largeImageUrl);
             }
@@ -308,45 +282,59 @@ public final class EmoteChatHook {
             if (builder == null) {
                 builder = new SpannableStringBuilder(original);
             }
-            if (absorbed != null) {
-                for (int[] range : absorbed) {
-                    for (Object old : builder.getSpans(range[0], range[1], Object.class)) {
-                        if (old instanceof EmoteSpan || old instanceof EmoteClickSpan) {
-                            builder.removeSpan(old);
-                        }
-                    }
-                }
-            }
             Drawable drawable = baseDrawable;
             if (EmoteModifiers.drawFlags(flags) != 0) {
                 drawable = new ModifiedEmoteDrawable(baseDrawable, flags,
                         Resources.getSystem().getDisplayMetrics().density);
             }
             if (overlays != null) {
-                drawable = new LayeredEmoteDrawable(drawable, overlays);
+                drawable = new LayeredEmoteDrawable(drawable, overlays, trailing.flags.subList(1, trailing.flags.size()));
             }
-            if (giantWord) {
-                // Replacing our own normal-size span from an earlier pass, or Twitch's image (its tap stays).
-                for (Object old : builder.getSpans(start, end, Object.class)) {
-                    if (old instanceof EmoteSpan || old instanceof EmoteClickSpan
-                            || nativeGiant != null && old instanceof ReplacementSpan) {
-                        builder.removeSpan(old);
-                    }
+            // A shorter group no longer overlaps its old collapsed tail or prefix. Remove them
+            // by identity, including when Twitch prepended the author since the first pass.
+            if (previous != null) {
+                if (previous.prefix != null) builder.removeSpan(previous.prefix);
+                if (previous.suffix != null) builder.removeSpan(previous.suffix);
+            }
+            if (nativeBase != null) {
+                // The native image is replaced, but its tap target stays.
+                for (ReplacementSpan old : builder.getSpans(start, end, ReplacementSpan.class)) {
+                    builder.removeSpan(old);
                 }
             }
-            builder.setSpan(new EmoteSpan(drawable, giantWord),
+            // Remove only our spans; native images and links remain hard boundaries.
+            for (Object old : builder.getSpans(groupStart, groupEnd, Object.class)) {
+                if (old instanceof ZeroWidthCollapseSpan || old instanceof EmoteSpan
+                        || old instanceof EmoteClickSpan) {
+                    builder.removeSpan(old);
+                }
+            }
+            EmoteSpan replacement = new EmoteSpan(drawable, giantWord);
+            replacement.groupStart = groupStart;
+            replacement.groupEnd = groupEnd;
+            replacement.flags = flags;
+            replacement.trailing = trailing;
+            replacement.emote = emote;
+            replacement.sender = owner;
+            replacement.nativeBase = nativeBase != null;
+            replacement.rawBase = rawBase;
+            replacement.nativeClicks = nativeBase == null ? null : original.getSpans(start, end, ClickableSpan.class);
+            replacement.zeroSpace = (flags & EmoteModifiers.ZERO_SPACE) != 0 || trailing.zeroSpace();
+            builder.setSpan(replacement,
                     start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (nativeGiant == null) {
+            if (nativeBase == null) {
                 applyClickSpan(builder, emote, overlays, start, end);
             }
             // Collapse the modifier/overlay words (and the spaces between them
             // and the emote) to zero width so only the emote image shows.
             if (groupStart < start) {
-                builder.setSpan(new ZeroWidthCollapseSpan(), groupStart, start,
+                replacement.prefix = new ZeroWidthCollapseSpan();
+                builder.setSpan(replacement.prefix, groupStart, start,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             if (groupEnd > end) {
-                builder.setSpan(new ZeroWidthCollapseSpan(), end, groupEnd,
+                replacement.suffix = new ZeroWidthCollapseSpan();
+                builder.setSpan(replacement.suffix, end, groupEnd,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             i = groupEnd;
@@ -355,31 +343,111 @@ public final class EmoteChatHook {
         return builder;
     }
 
+    private static boolean ownBaseOnly(Spanned text, int start, int end, EmoteSpan base) {
+        for (ReplacementSpan span : text.getSpans(start, end, ReplacementSpan.class)) {
+            if (!(span instanceof EmoteSpan)) return false;
+        }
+        for (ClickableSpan span : text.getSpans(start, end, ClickableSpan.class)) {
+            if (!(span instanceof EmoteClickSpan)
+                    && (base.nativeClicks == null || !java.util.Arrays.asList(base.nativeClicks).contains(span))) return false;
+        }
+        return true;
+    }
+
+    private static boolean nativeBaseOnly(Spanned text, int start, int end) {
+        for (ReplacementSpan span : text.getSpans(start, end, ReplacementSpan.class)) {
+            if (!(span instanceof ImageSpan) || text.getSpanStart(span) != start || text.getSpanEnd(span) != end) return false;
+        }
+        for (ClickableSpan span : text.getSpans(start, end, ClickableSpan.class)) {
+            if (span instanceof android.text.style.URLSpan
+                    || text.getSpanStart(span) != start || text.getSpanEnd(span) != end) return false;
+        }
+        return true;
+    }
+
+    private static boolean canAbsorb(Spanned text, int start, int end) {
+        for (ReplacementSpan span : text.getSpans(start, end, ReplacementSpan.class)) {
+            if (span instanceof ZeroWidthCollapseSpan) {
+                continue;
+            }
+            if (!(span instanceof EmoteSpan) || ((EmoteSpan) span).giant || ((EmoteSpan) span).emote == null
+                    || text.getSpanStart(span) != start || text.getSpanEnd(span) != end) {
+                return false;
+            }
+        }
+        for (ClickableSpan span : text.getSpans(start, end, ClickableSpan.class)) {
+            if (!(span instanceof EmoteClickSpan)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Lookup-only trailing scan: image readiness must not change group membership. */
+    static final class TrailingGroup {
+        interface Lookup { Emote find(String word); }
+        interface Boundary { boolean allows(int start, int end); }
+        final List<Emote> overlays = new ArrayList<>();
+        final List<Integer> flags = new ArrayList<>();
+        int end;
+
+        static boolean reservedModifier(String word, boolean enabled) {
+            return enabled && (EmoteModifiers.prefix(word) != 0 || EmoteModifiers.suffix(word) != 0);
+        }
+
+        boolean zeroSpace() {
+            for (int layerFlags : flags) {
+                if ((layerFlags & EmoteModifiers.ZERO_SPACE) != 0) return true;
+            }
+            return false;
+        }
+
+        boolean sameLayers(TrailingGroup other) {
+            if (!flags.equals(other.flags) || overlays.size() != other.overlays.size()) return false;
+            for (int i = 0; i < overlays.size(); i++) {
+                if (!overlays.get(i).imageUrl.equals(other.overlays.get(i).imageUrl)) return false;
+            }
+            return true;
+        }
+
+        TrailingGroup(String text, int from, boolean modifiers, Lookup lookup, Boundary boundary) {
+            end = from;
+            flags.add(0);
+            int scan = from;
+            int prefixes = 0;
+            while (scan < text.length()) {
+                while (scan < text.length() && Character.isWhitespace(text.charAt(scan))) scan++;
+                int start = scan;
+                while (scan < text.length() && !Character.isWhitespace(text.charAt(scan))) scan++;
+                if (start == scan || !boundary.allows(start, scan)) break;
+                String word = text.substring(start, scan);
+                int prefix = modifiers ? EmoteModifiers.prefix(word) : 0;
+                if (prefix != 0) {
+                    prefixes |= prefix;
+                    continue;
+                }
+                int suffix = modifiers ? EmoteModifiers.suffix(word) : 0;
+                if (suffix != 0) {
+                    if (prefixes != 0) break;
+                    int layer = flags.size() - 1;
+                    flags.set(layer, flags.get(layer) | suffix);
+                    end = scan;
+                    continue;
+                }
+                Emote overlay = lookup.find(word);
+                if (overlay == null || !overlay.zeroWidth) break;
+                overlays.add(overlay);
+                flags.add(prefixes);
+                prefixes = 0;
+                end = scan;
+            }
+        }
+    }
+
     /** {@code sender}'s 7TV personal emote, else the channel's or a global third-party one. */
     private static Emote lookup(String word, String channelId, String sender) {
         Emote personal = SevenTvPersonal.lookup(sender, word);
         return personal != null ? personal : EmoteCache.lookup(word, channelId);
-    }
-
-    /** Whether the first non-prefix word after {@code from} is a third-party emote (what prefixes modify). */
-    private static boolean modifiesNextEmote(String text, int from, String channelId, String sender) {
-        int i = from;
-        while (true) {
-            while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
-                i++;
-            }
-            int start = i;
-            while (i < text.length() && !Character.isWhitespace(text.charAt(i))) {
-                i++;
-            }
-            if (start == i) {
-                return false;
-            }
-            String word = text.substring(start, i);
-            if (EmoteModifiers.prefix(word) == 0) {
-                return lookup(word, channelId, sender) != null;
-            }
-        }
     }
 
     private static boolean isAnythingEnabled() {
@@ -565,6 +633,38 @@ public final class EmoteChatHook {
     /** Our emote image span; {@code giant} once it shows the FFZ giant-emote image. */
     static final class EmoteSpan extends ImageSpan {
         final boolean giant;
+        int groupStart;
+        int groupEnd;
+        int flags;
+        TrailingGroup trailing;
+        Emote emote;
+        String sender;
+        ZeroWidthCollapseSpan prefix, suffix;
+        boolean nativeBase;
+        Drawable rawBase;
+        ClickableSpan[] nativeClicks;
+        boolean zeroSpace;
+
+        @Override
+        public int getSize(android.graphics.Paint paint, CharSequence text, int start, int end,
+                android.graphics.Paint.FontMetricsInt fm) {
+            return Math.max(0, super.getSize(paint, text, start, end, fm) - margin(paint));
+        }
+
+        @Override
+        public void draw(android.graphics.Canvas canvas, CharSequence text, int start, int end, float x,
+                int top, int y, int bottom, android.graphics.Paint paint) {
+            super.draw(canvas, text, start, end, x - margin(paint), top, y, bottom, paint);
+        }
+
+        private int margin(android.graphics.Paint paint) {
+            return zeroSpace ? Math.round(paint.getTextSize() * 0.2f) : 0;
+        }
+
+        boolean sameGroup(int start, int end, int baseFlags, TrailingGroup group) {
+            return trailing != null && groupStart == start && groupEnd == end && flags == baseFlags
+                    && trailing.sameLayers(group);
+        }
 
         EmoteSpan(Drawable drawable, boolean giant) {
             super(drawable, ImageSpan.ALIGN_BOTTOM);
@@ -628,7 +728,7 @@ public final class EmoteChatHook {
      */
     private static Emote nativeEmote(Spanned original, int start, int end) {
         for (ImageSpan span : original.getSpans(start, end, ImageSpan.class)) {
-            if (span instanceof EmoteSpan || original.getSpanStart(span) != start) {
+            if (span instanceof EmoteSpan || original.getSpanStart(span) != start || original.getSpanEnd(span) != end) {
                 continue;
             }
             try {

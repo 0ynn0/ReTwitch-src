@@ -163,7 +163,7 @@ final class EmoteImageCache {
                 @Override
                 public void run() {
                     try {
-                        Drawable drawable = fetchAndDecode(url, heightDp, maxWidthDp, proxy);
+                        Drawable drawable = fetchAndDecode(url, heightDp, maxWidthDp, proxy, preview);
                         if (drawable != null) {
                             // LRU map evicts its own eldest entry on overflow.
                             target.put(url, drawable);
@@ -234,6 +234,7 @@ final class EmoteImageCache {
         EmoteProxy.ensureResolved();
         String finalUrl = EmoteProxy.wrap(url);
         try {
+            // LinkPreview also uses this path for arbitrary zoomed images. Keep the shared proxy.
             byte[] bytes = fetchBytes(finalUrl);
             int targetHeight = Math.max(1, targetHeightPx);
             Drawable decoded = Build.VERSION.SDK_INT >= 28
@@ -261,7 +262,7 @@ final class EmoteImageCache {
         }
     }
 
-    private static Drawable fetchAndDecode(String url, int heightDp, int maxWidthDp, boolean proxy) {
+    private static Drawable fetchAndDecode(String url, int heightDp, int maxWidthDp, boolean proxy, boolean preview) {
         Context context = AppContext.get();
         if (context == null) {
             Log.w(TAG, "no Application context yet, skipping: " + url);
@@ -278,7 +279,7 @@ final class EmoteImageCache {
         }
         long start = System.currentTimeMillis();
         try {
-            byte[] bytes = fetchBytes(finalUrl);
+            byte[] bytes = preview ? fetchBytes(finalUrl) : fetchEmote(url, finalUrl);
 
             float density = context.getResources().getDisplayMetrics().density;
             int targetHeight = Math.max(1, Math.round(heightDp * density));
@@ -325,12 +326,26 @@ final class EmoteImageCache {
     private static final String BROWSER_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36"
             + " (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
+    /** A proxy may die after the sets load. Only retry transport/5xx failures of proxied emotes, once. */
+    private static byte[] fetchEmote(String url, String finalUrl) throws IOException {
+        try {
+            return fetchBytes(finalUrl);
+        } catch (IOException e) {
+            if (url.equals(finalUrl) || !EmoteHttp.retryImage(e)) throw e;
+            EmoteProxy.reportFailure(finalUrl);
+            EmoteProxy.ensureResolved();
+            String next = EmoteProxy.wrap(url);
+            if (finalUrl.equals(next)) throw e;
+            return fetchBytes(next);
+        }
+    }
+
     private static byte[] fetchBytes(String finalUrl) throws IOException {
         Request request = new Request.Builder().url(finalUrl).header("User-Agent", BROWSER_USER_AGENT).build();
         Response response = EmoteHttp.sharedClient().newCall(request).execute();
         try {
             if (!response.isSuccessful()) {
-                throw new IOException("HTTP " + response.code() + " for " + finalUrl);
+                throw new EmoteHttp.HttpError(response.code(), finalUrl);
             }
             ResponseBody body = response.body();
             if (body == null) {
@@ -338,11 +353,11 @@ final class EmoteImageCache {
             }
             // Link previews fetch arbitrary URLs posted in chat: never buffer a huge file.
             if (body.contentLength() > MAX_IMAGE_BYTES) {
-                throw new IOException("image too large (" + body.contentLength() + " bytes): " + finalUrl);
+                throw new java.net.ProtocolException("image too large (" + body.contentLength() + " bytes): " + finalUrl);
             }
             okio.BufferedSource source = body.source();
             if (source.request(MAX_IMAGE_BYTES + 1)) {
-                throw new IOException("image too large (> " + MAX_IMAGE_BYTES + " bytes): " + finalUrl);
+                throw new java.net.ProtocolException("image too large (> " + MAX_IMAGE_BYTES + " bytes): " + finalUrl);
             }
             return source.getBuffer().readByteArray();
         } finally {

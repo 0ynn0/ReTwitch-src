@@ -134,6 +134,11 @@ final class EmoteHttp {
         }
     }
 
+    static boolean retryImage(IOException error) {
+        if (error instanceof HttpError) return ((HttpError) error).code >= 500;
+        return !(error instanceof java.net.ProtocolException);
+    }
+
     static String getJson(String url) throws IOException {
         String finalUrl = EmoteProxy.wrap(appendCacheBuster(url));
         long start = System.currentTimeMillis();

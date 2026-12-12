@@ -1,5 +1,6 @@
 package tv.retwitch.mod.emotes;
 
+import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.PixelFormat;
@@ -40,12 +41,38 @@ final class LayeredEmoteDrawable extends Drawable {
 
     private final Drawable base;
     private final List<Emote> overlays;
+    private final List<Integer> flags;
+    private final Drawable[] resolved;
+    private final Drawable[] sources;
     private volatile WeakReference<TextView> host;
 
-    LayeredEmoteDrawable(Drawable base, List<Emote> overlays) {
+    LayeredEmoteDrawable(Drawable base, List<Emote> overlays, List<Integer> flags) {
         this.base = base;
         this.overlays = overlays;
+        this.flags = flags;
+        this.resolved = new Drawable[overlays.size()];
+        this.sources = new Drawable[overlays.size()];
         updateBounds();
+    }
+
+    private Drawable layer(int index) {
+        Drawable source = EmoteImageCache.getIfReady(overlays.get(index).imageUrl);
+        if (source != sources[index]) {
+            sources[index] = source;
+            Drawable d = source;
+            if (d != null && EmoteModifiers.drawFlags(flags.get(index)) != 0) {
+                d = new ModifiedEmoteDrawable(d, flags.get(index),
+                        Resources.getSystem().getDisplayMetrics().density);
+            }
+            resolved[index] = d;
+            TextView view = host != null ? host.get() : null;
+            if (view != null && d instanceof ModifiedEmoteDrawable) {
+                ((ModifiedEmoteDrawable) d).attachHost(view);
+            } else if (view != null && d instanceof AnimatedEmoteDrawable) {
+                ((AnimatedEmoteDrawable) d).attachHost(view);
+            }
+        }
+        return resolved[index];
     }
 
     /**
@@ -59,8 +86,8 @@ final class LayeredEmoteDrawable extends Drawable {
         Rect b = base.getBounds();
         int width = b.width();
         int height = b.height();
-        for (Emote overlay : overlays) {
-            Drawable d = EmoteImageCache.getIfReady(overlay.imageUrl);
+        for (int i = 0; i < overlays.size(); i++) {
+            Drawable d = layer(i);
             if (d != null) {
                 width = Math.max(width, d.getBounds().width());
                 height = Math.max(height, d.getBounds().height());
@@ -89,10 +116,12 @@ final class LayeredEmoteDrawable extends Drawable {
         } else if (base instanceof ModifiedEmoteDrawable) {
             ((ModifiedEmoteDrawable) base).attachHost(textView);
         }
-        for (Emote overlay : overlays) {
-            Drawable d = EmoteImageCache.getIfReady(overlay.imageUrl);
+        for (int i = 0; i < overlays.size(); i++) {
+            Drawable d = layer(i);
             if (d instanceof AnimatedEmoteDrawable) {
                 ((AnimatedEmoteDrawable) d).attachHost(textView);
+            } else if (d instanceof ModifiedEmoteDrawable) {
+                ((ModifiedEmoteDrawable) d).attachHost(textView);
             }
         }
         return updateBounds();
@@ -113,8 +142,8 @@ final class LayeredEmoteDrawable extends Drawable {
             base.draw(canvas);
             canvas.restore();
 
-            for (Emote overlay : overlays) {
-                Drawable d = EmoteImageCache.getIfReady(overlay.imageUrl);
+            for (int i = 0; i < overlays.size(); i++) {
+                Drawable d = layer(i);
                 if (d == null) {
                     // Not decoded yet -- appears on a later invalidate.
                     continue;

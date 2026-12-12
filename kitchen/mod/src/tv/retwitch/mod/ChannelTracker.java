@@ -60,13 +60,19 @@ public final class ChannelTracker {
      * channel yet) are ignored.
      */
     public static void noteChannelId(int channelId) {
+        noteChannelId(channelId, "id");
+    }
+
+    private static void noteChannelId(int channelId, String source) {
         try {
             if (channelId <= 0) {
                 Log.w(TAG, "noteChannelId ignored: non-positive id " + channelId);
                 return;
             }
             String id = Integer.toString(channelId);
-            if (!id.equals(currentChannelId)) {
+            boolean changed = !id.equals(currentChannelId);
+            if (changed) {
+                tv.retwitch.mod.ads.VaftLog.log("chat channel from " + source + ": " + currentChannelId + " -> " + id);
                 Log.i(TAG, "channel switched: " + currentChannelId + " -> " + id);
                 currentChannelId = id;
                 lastChannelOpenAt = SystemClock.elapsedRealtime();
@@ -76,6 +82,7 @@ public final class ChannelTracker {
             // cache entry that aged out while we were on another screen all
             // need a load attempt without requiring a channel-id change first.
             EmoteCache.ensureChannelLoaded(id);
+            if (changed) EmoteCache.refreshCachedViews(id);
             tv.retwitch.mod.emotes.GiantEmotes.onChannel(id);
             RaidCard.onChannel(id);
             JailChat.sync();
@@ -113,22 +120,19 @@ public final class ChannelTracker {
             } catch (NoSuchMethodException e) {
                 Log.w(TAG, "no getName() on " + channel.getClass().getName());
             }
-            noteChannelId(channelId);
+            noteChannelId(channelId, "broadcaster");
         } catch (Throwable t) {
             Log.w(TAG, "noteChannel failed", t);
             CrashReporter.report(TAG, "noteChannel failed", t);
         }
     }
 
-    /**
-     * Channel id from a chat connection key ({@code ChannelChatConnectionKey(Tuid, name)}):
-     * fires for every chat connection, including the discovery feed's inline
-     * chat, which doesn't go through the theatre's setBroadcaster. Never throws.
-     */
+    /** Connection keys also come from background disconnect/error/analytics paths, not just channel opens. */
     public static void noteChannelTuid(Object tuid) {
         try {
             if (tuid != null) {
-                noteChannelId(Integer.parseInt(tuid.toString()));
+                int id = Integer.parseInt(tuid.toString());
+                if (id > 0) EmoteCache.ensureChannelLoaded(Integer.toString(id));
             }
         } catch (Throwable t) {
             Log.w(TAG, "noteChannelTuid failed", t);
@@ -180,8 +184,7 @@ public final class ChannelTracker {
                 back = theatreChannelId;
             }
             if (back != null && !back.equals(currentChannelId)) {
-                noteChannelId(Integer.parseInt(back));
-                EmoteCache.refreshViews();
+                noteChannelId(Integer.parseInt(back), "mini-player");
             }
         } catch (Throwable t) {
             Log.w(TAG, "onPlayerMode failed", t);

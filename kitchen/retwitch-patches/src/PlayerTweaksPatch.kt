@@ -4,17 +4,32 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.fingerprint
+import app.morphe.util.getReference
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.util.smali.ExternalLabel
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
 private const val CORE_PLAYER = "Lcom/amazonaws/ivs/player/CorePlayerImpl;"
 private const val PLAYER_STATE = "Lcom/amazonaws/ivs/player/Player\$State;"
+
+private val videoQualityModel = fingerprint { strings("VideoQuality(qualityString=") }
+private val applyPlaybackSettings = fingerprint {
+    strings("do_not_disturb_mode")
+    custom { method, _ ->
+        method.name == "invoke" && method.implementation?.instructions?.any {
+            val r = it.getReference<MethodReference>()
+            r?.name == "<init>" && r.parameterTypes.size == 3 && r.parameterTypes[1].toString() == "F" &&
+                r.parameterTypes[2].toString() == "Z"
+        } == true
+    }
+}
 
 /**
  * Player tweaks (default quality per network, auto-reload on stall, fullscreen
@@ -80,6 +95,26 @@ val retwitchPlayerTweaksPatch = bytecodePatch(
                 """.trimIndent(),
                 ExternalLabel("rt_auto_quality", m.getInstruction(0)),
             )
+        }
+
+        // A checkbox only changes the draft and can be cancelled. In the Apply branch Twitch
+        // builds VideoQuality(name) for PlayerConfiguration. Read the actual String argument
+        // after that constructor (the constructor itself is also a branch target).
+        try {
+            val apply = applyPlaybackSettings.method
+            val quality = videoQualityModel.classDef.type
+            val code = apply.instructions.toList()
+            val ctor = code.indices.single { i ->
+                val r = code[i].getReference<MethodReference>()
+                code[i].opcode == Opcode.INVOKE_DIRECT && r?.definingClass == quality && r.name == "<init>" &&
+                    r.parameterTypes.map(Any::toString) == listOf("Ljava/lang/String;")
+            }
+            val reg = (code[ctor] as FiveRegisterInstruction).registerD
+            apply.addInstructions(ctor + 1,
+                "invoke-static/range {v$reg .. v$reg}, Ltv/retwitch/mod/PlayerHook;->onManualQuality(Ljava/lang/String;)V")
+            println("[ReTwitch] manual quality: ${apply.definingClass}.${apply.name}")
+        } catch (e: Exception) {
+            println("[ReTwitch] manual quality skipped: $e")
         }
 
         // "Normal latency" option: every IVS load funnels into load(LoadOptions);

@@ -72,11 +72,8 @@ val retwitchChatConnectPatch = bytecodePatch(
             "invoke-static {p1}, Ltv/retwitch/mod/ChannelTracker;->noteChannel(Ljava/lang/Object;)V",
         )
 
-        // Every chat connection builds a ChannelChatConnectionKey(channelId: Tuid,
-        // name) (public model class, not renamed) -- including the discovery
-        // feed's inline chat, which never calls the theatre's setBroadcaster.
-        // Thream tracks the channel here too. p1 is valid at constructor entry
-        // and passing it out before super() is allowed (`this` isn't used).
+        // Keys are also constructed for background disconnects and analytics: preload their sets,
+        // but only setBroadcaster/VOD may choose the foreground channel. p1 is valid before super().
         mutableClassDefByOrNull { it.type == CHAT_CONNECTION_KEY }
             ?.methods?.firstOrNull { m ->
                 m.name == "<init>" && m.parameterTypes.firstOrNull()?.toString() == "Ltv/twitch/android/models/Tuid;"

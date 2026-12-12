@@ -181,6 +181,7 @@ public final class EmoteProxy {
             if (isFresh()) {
                 return;
             }
+            String previous = workingBase;
             String base = probeFastest();
             resolvedAt = System.currentTimeMillis();
             if (base != null) {
@@ -191,6 +192,9 @@ public final class EmoteProxy {
                 Log.w(TAG, "emote proxy: all " + CANDIDATE_BASES.length
                         + " hosts unreachable, falling back to direct");
                 notifyUnavailable();
+            }
+            if (!java.util.Objects.equals(previous, workingBase)) {
+                tv.retwitch.mod.ads.VaftLog.log("emote proxy selected: " + (base == null ? "direct" : android.net.Uri.parse(base).getHost()));
             }
         }
     }
@@ -211,6 +215,7 @@ public final class EmoteProxy {
             workingBase = null;
             resolvedAt = -1L;
             switches++;
+            tv.retwitch.mod.ads.VaftLog.log("emote proxy failed: " + android.net.Uri.parse(key).getHost());
             Log.w(TAG, "emote proxy: " + key + " failed a fetch, re-probing without it");
         }
     }

@@ -13,6 +13,15 @@ import android.text.TextUtils;
 public final class Changelog {
 
     private static final String[][] ENTRIES = {
+            {"0.5.59-beta",
+                    "Если после выхода из режима «Картинка в картинке» доступны только 160p и 360p, плеер сам обновит список качеств, чтобы вернуть HD\n"
+                            + "Качество, выбранное вручную в плеере, включая «Автоматически», действует до закрытия плеера. При следующем открытии снова применяется настройка мода\n"
+                            + "Исправлены случаи, когда в чате пропадали сторонние смайлы при смене канала или сбое прокси\n"
+                            + "Модификаторы вроде w! теперь работают и на основном смайле, и на наложенных поверх него смайлах",
+                    "If only 160p and 360p remain after leaving Picture-in-Picture, the player refreshes the quality list to restore HD\n"
+                            + "A manual quality choice, including Auto, now lasts until you close the player. The next time you open it, the mod uses your default again\n"
+                            + "Fixed cases where third-party emotes disappeared from chat after switching channels or when an emote proxy failed\n"
+                            + "Modifiers like w! now work on both the base emote and each overlay"},
             {"0.5.58-beta",
                     "На RN-странице канала работают настройки скрытия кнопок «Отслеживать» и «Подписаться»\n"
                             + "Исправлено падение при нажатии верхней стрелки «Назад» на RN-странице канала\n"

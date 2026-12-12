@@ -36,9 +36,7 @@ import java.util.Collection;
  *   <li>auto-reload of a stream stuck in BUFFERING ({@link ReloadHook}).</li>
  * </ul>
  * Only the audible player is touched, which skips Twitch's muted feed
- * previews. shortcut: Twitch's own quality menu keeps showing its previous
- * pick after we set a default; picking a fixed quality in the menu overrides
- * ours, picking "Auto" gives ours again ({@link #onAutoQualityMode}).
+ * previews. A manual choice, including Auto, takes precedence until that theatre closes.
  */
 public final class PlayerHook {
 
@@ -60,6 +58,7 @@ public final class PlayerHook {
     private static final Set<Object> PLAYED =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<Object, Boolean>()));
     private static volatile boolean theatreOpen;
+    private static final PlayerQualitySession QUALITY_SESSION = new PlayerQualitySession();
     /** The mod's recording player ({@link RecordPlayer}): not Twitch's, none of the hooks here apply to it. */
     private static volatile WeakReference<Object> replay = new WeakReference<>(null);
 
@@ -86,7 +85,9 @@ public final class PlayerHook {
         return theatreOpen;
     }
 
-    static void onTheatre(boolean open) {
+    static void onTheatre(Object theatre) {
+        boolean open = theatre != null;
+        QUALITY_SESSION.theatre(theatre);
         if (open && !theatreOpen) {
             LiveScreenOn.onTheatreOpened();
         }
@@ -311,18 +312,92 @@ public final class PlayerHook {
         }
     }
 
+    /** Main thread. Invalidate delayed checks when another PiP transition takes place. */
+    private static int pipTransition;
+
+    /** A low ABR choice is normal. A 160/360-only list with HD moved to unavailable can persist until reload. */
+    static void onPipChanged(Activity activity, boolean inPip) {
+        try {
+            int transition = ++pipTransition;
+            Object player = currentPlayer();
+            if (tv.retwitch.mod.ads.VaftLog.isOn()) {
+                tv.retwitch.mod.ads.VaftLog.log("system PiP " + (inPip ? "entered" : "exited") + ", mode "
+                        + ChannelTracker.playerMode() + ", " + PlayerStats.qualityOptions(player));
+            }
+            if (player == null || !theatreOpen || isReplay(player) || ClipPlaybackQuality.manages(player)
+                    || ChannelTracker.getCurrentVodId() != null) return;
+            if (inPip) {
+                QUALITY_SESSION.enterPip(player, PlayerStats.maxHeight(player, false));
+                return;
+            }
+            // The refreshed master can arrive just after exit, or while IVS is still buffering.
+            // Check twice at most. A successful recovery consumes the PiP entry.
+            MAIN.postDelayed(() -> checkAfterPip(activity, player, transition, true), 2500L);
+        } catch (Throwable t) {
+            Log.w(TAG, "PiP quality tracking failed", t);
+            CrashReporter.report(TAG, "PiP quality tracking failed", t);
+        }
+    }
+
+    private static void checkAfterPip(Activity activity, Object player, int transition, boolean first) {
+        try {
+            if (transition != pipTransition || activity.isDestroyed() || activity.isFinishing()
+                    || activity.isInPictureInPictureMode() || !theatreOpen || player != currentPlayer()
+                    || ChannelTracker.getCurrentVodId() != null || ChannelTracker.playerMinimized()
+                    || isReplay(player) || ClipPlaybackQuality.manages(player)) return;
+            if (activity.hasWindowFocus() && isAudible(player) && !playsAudioOnly(player)
+                    && "PLAYING".equals(String.valueOf(call(player, "getState")))
+                    && QUALITY_SESSION.recoverAfterPip(player, PlayerStats.maxHeight(player, false),
+                            PlayerStats.maxHeight(player, true))) {
+                tv.retwitch.mod.ads.VaftLog.log("lost HD after PiP, refreshing live player once");
+                ReloadHook.reloadPlayer();
+            } else if (first) {
+                MAIN.postDelayed(() -> checkAfterPip(activity, player, transition, false), 4000L);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "checking qualities after PiP failed", t);
+            CrashReporter.report(TAG, "checking qualities after PiP failed", t);
+        }
+    }
+
+    /** The Apply branch also runs for unrelated settings. Only a changed video choice overrides the default. */
+    public static void onManualQuality(String name) {
+        try {
+            Object player = currentPlayer();
+            if (player == null || isReplay(player) || ClipPlaybackQuality.manages(player) || !isAudible(player)
+                    || !QUALITY_SESSION.tracksMenu(PlayerSettings.getDefaultQuality(isCellular())) || !QUALITY_SESSION.apply(name)) return;
+            tv.retwitch.mod.ads.VaftLog.log("manual quality for this theatre -> " + name);
+            // Twitch may deduplicate its requested value while IVS still plays the mod default.
+            // Let Twitch apply the change first, then reconcile only this player and this choice.
+            MAIN.postDelayed(() -> {
+                try {
+                    if (player != currentPlayer() || !name.equals(QUALITY_SESSION.selected()) || !isAudible(player)
+                            || isReplay(player) || ClipPlaybackQuality.manages(player)) return;
+                    applyDefaultQuality(player);
+                } catch (Throwable t) {
+                    Log.w(TAG, "manual quality check failed", t);
+                    CrashReporter.report(TAG, "manual quality check failed", t);
+                }
+            }, 750L);
+        } catch (Throwable t) {
+            Log.w(TAG, "manual quality failed", t);
+            CrashReporter.report(TAG, "manual quality failed", t);
+        }
+    }
+
     /**
      * Injected at the entry of IVS {@code CorePlayerImpl.setAutoQualityMode}:
      * Twitch re-applies its stored "auto" pick on its own schedule (Rx
      * callbacks after the quality list arrives, resume from pause), which
      * undid the default applied on READY. With a default set, the audible
-     * player gets that quality instead -- Twitch's "Auto" menu item included.
+     * player gets that quality instead, unless the user chose a quality in this theatre.
      *
      * @return true to skip the original call. Never throws.
      */
     public static boolean onAutoQualityMode(Object player, boolean auto) {
         try {
-            if (!auto || player == null || (!ClipPlaybackQuality.manages(player) && !isAudible(player))) {
+            if (!auto || player == null || isReplay(player)) return false;
+            if (!ClipPlaybackQuality.manages(player) && (!isAudible(player) || "auto".equals(QUALITY_SESSION.selected()))) {
                 return false;
             }
             if (applyDefaultQuality(player)) {
@@ -379,15 +454,16 @@ public final class PlayerHook {
     public static String menuQuality(String twitchName) {
         try {
             Object player = lastPlayer != null ? lastPlayer.get() : null;
-            if (player == null || PlayerSettings.getDefaultQuality(isCellular()) == 0 || !isAudible(player)) {
+            if (player == null || isReplay(player) || ClipPlaybackQuality.manages(player)
+                    || !QUALITY_SESSION.tracksMenu(PlayerSettings.getDefaultQuality(isCellular())) || !isAudible(player)) {
                 return twitchName;
             }
             if ((Boolean) call(player, "isAutoQualityMode")) {
-                return "auto";
+                return QUALITY_SESSION.opened("auto");
             }
             Object quality = call(player, "getQuality");
             String name = quality != null ? (String) call(quality, "getName") : null;
-            return name != null && !name.isEmpty() ? name : twitchName;
+            return QUALITY_SESSION.opened(name != null && !name.isEmpty() ? name : twitchName);
         } catch (Throwable t) {
             return twitchName;
         }
@@ -396,16 +472,12 @@ public final class PlayerHook {
     /** @return whether a default quality was set (false: none chosen, or qualities not known yet). */
     static boolean applyDefaultQuality(Object player) {
         try {
-            if (player == null) {
-                return false;
-            }
+            if (player == null || isReplay(player)) return false;
             boolean clip = ClipPlaybackQuality.manages(player);
+            if (!clip && !isAudible(player)) return false;
+            String manual = clip ? null : QUALITY_SESSION.selected();
             int target = clip ? PlayerSettings.clipHeight() : PlayerSettings.getDefaultQuality(isCellular());
-            if (target == 0) {
-                return false;
-            }
-            Object best = pickQuality((Collection<?>) call(player, "getQualities"), target);
-            if (best == null) {
+            if (target == 0 && manual == null) {
                 return false;
             }
             Object current = call(player, "getQuality");
@@ -417,8 +489,25 @@ public final class PlayerHook {
                     || app.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
                 return false;
             }
-            if (current != null && !(Boolean) call(player, "isAutoQualityMode")
-                    && String.valueOf(call(best, "getName")).equals(call(current, "getName"))) {
+            boolean auto = (Boolean) call(player, "isAutoQualityMode");
+            if ("auto".equals(manual)) {
+                if (!auto) player.getClass().getMethod("setAutoQualityMode", boolean.class).invoke(player, true);
+                return false;
+            }
+            Collection<?> qualities = (Collection<?>) call(player, "getQualities");
+            Object best = null;
+            if (manual == null) {
+                best = pickQuality(qualities, target);
+            } else if (qualities != null) {
+                for (Object option : qualities) {
+                    if (manual.equals(call(option, "getName"))) {
+                        best = option;
+                        break;
+                    }
+                }
+            }
+            if (best == null) return false;
+            if (current != null && !auto && String.valueOf(call(best, "getName")).equals(call(current, "getName"))) {
                 return true; // already playing it: setQuality again only reloads the rendition
             }
             float rate = ((Number) call(player, "getPlaybackRate")).floatValue();
@@ -430,8 +519,8 @@ public final class PlayerHook {
                         player.getClass().getMethod("setPlaybackRate", float.class).invoke(player, rate);
                     }
                     String name = (String) call(best, "getName");
-                    Log.i(TAG, "default quality -> " + name);
-                    if (!clip) rememberInTwitch(name);
+                    Log.i(TAG, (manual == null ? "default" : "manual") + " quality -> " + name);
+                    if (!clip && manual == null) rememberInTwitch(name);
                     return true;
                 }
             }

@@ -70,6 +70,17 @@ public final class EmoteCache {
     private EmoteCache() {
     }
 
+    /** Bounded debug-server snapshot: counts and load state, not message text or provider payloads. */
+    public static String diagnostics(String channel) {
+        ProviderSets sets = channel == null ? null : channelCache.get(channel);
+        ProviderSets all = global;
+        return "global=" + all.bttv.size() + "/" + all.ffz.size() + "/" + all.stv.size()
+                + " loading=" + globalLoading.get() + " partial=" + all.partial
+                + "; channel=" + channel + " loading=" + channelLoading.containsKey(channel == null ? "" : channel)
+                + (sets == null ? " absent" : " counts=" + sets.bttv.size() + "/" + sets.ffz.size() + "/" + sets.stv.size()
+                        + " partial=" + sets.partial);
+    }
+
     /**
      * Kicks off a background fetch for this channel if its cached data is
      * missing or stale. Cheap and idempotent -- safe to call on every
@@ -88,6 +99,7 @@ public final class EmoteCache {
         if (channelLoading.putIfAbsent(twitchUserId, Boolean.TRUE) != null) {
             return;
         }
+        tv.retwitch.mod.ads.VaftLog.log("emotes queued for channel=" + twitchUserId);
         EXECUTOR.execute(new Runnable() {
             @Override
             public void run() {
@@ -116,15 +128,11 @@ public final class EmoteCache {
         });
     }
 
-    /** The current channel changed with its sets already cached, so no load will refresh the rows and the picker. */
-    public static void refreshViews() {
-        EXECUTOR.execute(new Runnable() {
-            @Override
-            public void run() {
-                EmoteChatHook.requestRefresh();
-                EmotePickerBridge.refreshSections();
-            }
-        });
+    /** A prefetch can finish before the broadcaster binds. No fetch completion will repaint those rows. */
+    public static void refreshCachedViews(String channel) {
+        if (!channelCache.containsKey(channel)) return;
+        EmoteChatHook.requestRefresh();
+        EXECUTOR.execute(EmotePickerBridge::refreshSections);
     }
 
     /** A live 7TV change of the channel's set ({@link SevenTvEvents}): lookups see it from the next message. */
@@ -484,6 +492,8 @@ public final class EmoteCache {
                 }
             }
         }
+        tv.retwitch.mod.ads.VaftLog.log("emotes loaded (" + scope + "): bttv=" + bttv.size() + " ffz=" + ffz.size()
+                + " 7tv=" + stv.size() + " partial=" + failed);
         Log.i(TAG, "fetched emotes (" + scope + "): bttv=" + bttv.size() + " ffz=" + ffz.size() + " 7tv=" + stv.size()
                 + (failed ? " (partial, retry in " + RETRY_MS / 1000 + " s)" : ""));
         return new ProviderSets(bttv, ffz, stv, System.currentTimeMillis(), failed);
@@ -503,6 +513,8 @@ public final class EmoteCache {
             // or bogus body), and this runs on a background thread whose
             // uncaught throwables would otherwise crash the whole app.
             Log.w(TAG, providerName + " fetch failed (" + scope + "): " + e);
+            tv.retwitch.mod.ads.VaftLog.log("emotes " + providerName + " failed (" + scope + "): "
+                    + e.getClass().getSimpleName() + (e instanceof EmoteHttp.HttpError ? " HTTP " + ((EmoteHttp.HttpError) e).code : ""));
         }
         if (EmoteProxy.switches() == switches) {
             return null; // not the proxy host's fault (or direct): the 30 s retry handles it

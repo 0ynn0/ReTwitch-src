@@ -76,6 +76,8 @@ public final class PlayerSelfCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        assert PlayerStats.maxHeight(new FakePlayer(), false) == 360;
+        assert PlayerStats.maxHeight(new FakePlayer(), true) == 1080;
         ClipPage pager = new ClipPage(null), clip = new ClipPage(pager);
         assert !ClipExit.shouldPause(clip, false, false);
         assert ClipExit.shouldPause(clip, true, false);

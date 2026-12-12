@@ -1168,7 +1168,7 @@ public final class UiHider {
         // The theatre lives in this activity: another one on top (settings) doesn't mean it closed.
         if ("ViewerLandingActivity".equals(activity.getClass().getSimpleName())) {
             List<View> theatres = findAll(activity, decor, "draggable_container");
-            PlayerHook.onTheatre(!theatres.isEmpty());
+            PlayerHook.onTheatre(theatres.isEmpty() ? null : theatres.get(0));
             PortraitVideoZoom.checkLayout(activity, decor);
             LiveScreenOn.apply(activity, decor);
             for (View theatre : theatres) {

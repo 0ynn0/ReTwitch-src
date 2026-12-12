@@ -46,11 +46,12 @@ final class ModifiedEmoteDrawable extends Drawable {
         this.density = density;
         this.cursed = has(EmoteModifiers.CURSED) ? cursedMatrix() : null;
         Rect b = base.getBounds();
-        int width = b.width();
-        if (has(EmoteModifiers.WIDE)) {
-            width = Math.max(width, Math.round(b.height() * WIDE_ASPECT));
-        }
-        setBounds(0, 0, width, b.height());
+        setBounds(0, 0, boxWidth(b.width(), b.height(), flags), b.height());
+    }
+
+    static int boxWidth(int width, int height, int flags) {
+        if ((flags & (EmoteModifiers.ROTATE_LEFT | EmoteModifiers.ROTATE_RIGHT)) != 0) return height;
+        return (flags & EmoteModifiers.WIDE) != 0 ? Math.round(height * WIDE_ASPECT) : width;
     }
 
     private boolean has(int flag) {
@@ -102,15 +103,21 @@ final class ModifiedEmoteDrawable extends Drawable {
                 float[] step = SHAKE_STEPS[(int) ((now / SHAKE_STEP_MS) % SHAKE_STEPS.length)];
                 canvas.translate(step[0] * density, step[1] * density);
             }
-            if (has(EmoteModifiers.WIDE) && bw > 0) {
-                canvas.scale(box.width() / bw, 1f);
-            }
-            canvas.scale(has(EmoteModifiers.FLIP_X) ? -1f : 1f, has(EmoteModifiers.FLIP_Y) ? -1f : 1f);
-            if (has(EmoteModifiers.ROTATE_LEFT) || has(EmoteModifiers.ROTATE_RIGHT)) {
-                canvas.rotate(has(EmoteModifiers.ROTATE_LEFT) ? -90f : 90f);
-                // Keep a rotated non-square emote inside its original box.
-                float fit = Math.min(bw, bh) / Math.max(1f, Math.max(bw, bh));
-                canvas.scale(fit, fit);
+            boolean rotated = has(EmoteModifiers.ROTATE_LEFT) || has(EmoteModifiers.ROTATE_RIGHT);
+            if (rotated) {
+                // CSS rotation overrides flips; object-fit fills with w!, otherwise contains in the square.
+                canvas.rotate(has(EmoteModifiers.ROTATE_RIGHT) ? 90f : -90f);
+                if (has(EmoteModifiers.WIDE)) {
+                    canvas.scale(box.width() / Math.max(1f, bw), box.height() / Math.max(1f, bh));
+                } else {
+                    float fit = box.height() / Math.max(1f, Math.max(bw, bh));
+                    canvas.scale(fit, fit);
+                }
+            } else {
+                if (has(EmoteModifiers.WIDE) && bw > 0) {
+                    canvas.scale(box.width() / bw, 1f);
+                }
+                canvas.scale(has(EmoteModifiers.FLIP_X) ? -1f : 1f, has(EmoteModifiers.FLIP_Y) ? -1f : 1f);
             }
             canvas.translate(-bw / 2f, -bh / 2f);
             base.draw(canvas);

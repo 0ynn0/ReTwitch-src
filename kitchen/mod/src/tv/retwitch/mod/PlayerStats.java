@@ -356,6 +356,17 @@ public final class PlayerStats {
         return line;
     }
 
+    static int maxHeight(Object player, boolean unavailable) {
+        Object qualities = call(player, unavailable ? "getUnavailableQualities" : "getQualities");
+        int max = 0;
+        if (qualities instanceof Iterable) {
+            for (Object quality : (Iterable<?>) qualities) {
+                max = Math.max(max, (int) number(call(quality, "getHeight")));
+            }
+        }
+        return max;
+    }
+
     static String qualityOptions(Object player) {
         return "IVS video heights " + videoHeights(call(player, "getQualities"))
                 + ", unavailable " + videoHeights(call(player, "getUnavailableQualities"));

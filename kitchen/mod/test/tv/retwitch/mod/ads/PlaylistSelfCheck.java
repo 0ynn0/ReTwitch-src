@@ -2,13 +2,22 @@ package tv.retwitch.mod.ads;
 
 /**
  * JVM self-check for the pure playlist logic (no Android calls on these paths).
- * Run from kitchen/:
- *   javac -cp /opt/android-sdk/platforms/android-36/android.jar:libs/okhttp-4.12.0.jar:libs/okio-jvm-3.6.0.jar:libs/kotlin-stdlib-2.0.0.jar:libs/bugsnag-android-core-6.11.0.jar -d work/selfcheck mod/src/tv/retwitch/mod/ads/*.java mod/src/tv/retwitch/mod/*.java mod/src/tv/retwitch/mod/emotes/*.java mod/test/tv/retwitch/mod/ads/PlaylistSelfCheck.java
- *   java -ea -cp work/selfcheck:/opt/android-sdk/platforms/android-36/android.jar:libs/okhttp-4.12.0.jar:libs/okio-jvm-3.6.0.jar:libs/kotlin-stdlib-2.0.0.jar tv.retwitch.mod.ads.PlaylistSelfCheck
+ * Run from kitchen/ with JSON_JAR pointing to a real org.json jar ahead of the Android stubs:
+ *   CP="$JSON_JAR:/opt/android-sdk/platforms/android-36/android.jar:libs/*"
+ *   javac -cp "$CP" -d work/selfcheck $(find mod/src -name '*.java') mod/test/tv/retwitch/mod/ads/PlaylistSelfCheck.java
+ *   java -ea -cp "work/selfcheck:$CP" tv.retwitch.mod.ads.PlaylistSelfCheck
  */
 public final class PlaylistSelfCheck {
 
     public static void main(String[] args) {
+        String profile = VaftServer.masterRequestProfile("https://proxy.invalid/master?token="
+                + "%7B%22player_type%22%3A%22mobile_player%22%2C%22user_id%22%3A%22secret-user%22%7D"
+                + "&auth=secret-auth&sig=secret-sig&play_session_id=secret-session&supported_codecs=h264&allow_source=true");
+        assert profile.contains("player_type=mobile_player") && profile.contains("supported_codecs=h264");
+        assert VaftServer.masterRequestProfile("https://proxy.invalid/master?token="
+                + "%7B%22player_type%22%3A%22android_pip%22%7D").contains("player_type=android_pip");
+        assert !profile.contains("secret") && !profile.contains("user_id") && !profile.contains("auth");
+        assert !VaftServer.masterRequestProfile("https://x/?token=%7B%22player_type%22%3A%22bad%20value%22%7D").contains("bad");
         assert "[160, 360]".equals(VaftServer.masterVideoHeights("#EXTM3U\r\n"
                 + "#EXT-X-STREAM-INF:RESOLUTION=640x360,CODECS=\"a,b\"\r\nhttps://example.invalid/360?private=1\n"
                 + "#EXT-X-STREAM-INF:RESOLUTION=284x160\n160.m3u8\n#EXT-X-STREAM-INF:RESOLUTION=640x360\n"

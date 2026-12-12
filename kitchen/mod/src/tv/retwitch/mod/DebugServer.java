@@ -63,6 +63,7 @@ public final class DebugServer {
     private static final String PREFS_PREFIX = "retwitch_";
     private static final Map<Integer, String> ID_NAMES = new HashMap<>();
     private static volatile WeakReference<Activity> resumed = new WeakReference<>(null);
+    private static WeakReference<Activity> lastActivity = new WeakReference<>(null);
     private static boolean started;
 
     private DebugServer() {
@@ -85,7 +86,10 @@ public final class DebugServer {
                     }
                 }
                 public void onActivityStarted(Activity a) { }
-                public void onActivityResumed(Activity a) { resumed = new WeakReference<>(a); }
+                public void onActivityResumed(Activity a) {
+                    resumed = new WeakReference<>(a);
+                    lastActivity = new WeakReference<>(a);
+                }
                 public void onActivityPaused(Activity a) {
                     if (resumed.get() == a) {
                         resumed = new WeakReference<>(null);
@@ -360,7 +364,22 @@ public final class DebugServer {
         sb.append(",\"b\":[").append(loc[0]).append(',').append(loc[1]).append(',')
                 .append(loc[0] + v.getWidth()).append(',').append(loc[1] + v.getHeight()).append(']');
         if (v instanceof TextView) {
-            appendText(sb, "text", ((TextView) v).getText());
+            CharSequence text = ((TextView) v).getText();
+            appendText(sb, "text", text);
+            if ("chat_message_item".equals(id) && text instanceof android.text.Spanned) {
+                android.text.Spanned row = (android.text.Spanned) text;
+                sb.append(",\"images\":[");
+                boolean firstImage = true;
+                for (android.text.style.ImageSpan span : row.getSpans(0, row.length(), android.text.style.ImageSpan.class)) {
+                    android.graphics.drawable.Drawable image = span.getDrawable();
+                    if (image == null) continue;
+                    if (!firstImage) sb.append(',');
+                    firstImage = false;
+                    sb.append('[').append(row.getSpanStart(span)).append(',').append(row.getSpanEnd(span)).append(',')
+                            .append(json(simpleName(image))).append(',').append(image.getBounds().width()).append(']');
+                }
+                sb.append(']');
+            }
         }
         appendText(sb, "desc", v.getContentDescription());
         if (v.getTag() instanceof CharSequence) {
@@ -432,7 +451,7 @@ public final class DebugServer {
         sb.append(json(s.length() > max ? s.substring(0, max) + "..." : s));
     }
 
-    private static String simpleName(View v) {
+    private static String simpleName(Object v) {
         String name = v.getClass().getName();
         return name.substring(name.lastIndexOf('.') + 1);
     }
@@ -661,6 +680,8 @@ public final class DebugServer {
     private static String state() {
         Object player = PlayerHook.currentPlayer();
         Activity activity = resumed.get();
+        Activity last = lastActivity.get();
+        if (activity == null && last != null && !last.isDestroyed() && last.isInPictureInPictureMode()) activity = last;
         Boolean keyboard = null;
         if (activity != null && Build.VERSION.SDK_INT >= 30 && activity.getWindow() != null) {
             WindowInsets insets = activity.getWindow().getDecorView().getRootWindowInsets();
@@ -674,6 +695,10 @@ public final class DebugServer {
                 + ",\"channelId\":" + json(ChannelTracker.getCurrentChannelId())
                 + ",\"vod\":" + json(ChannelTracker.getCurrentVodId())
                 + ",\"theatre\":" + PlayerHook.theatreOpen()
+                + ",\"pip\":" + (activity != null && activity.isInPictureInPictureMode())
+                + ",\"autoQuality\":" + (player == null ? null : PlayerStats.call(player, "isAutoQualityMode"))
+                + ",\"qualities\":" + json(player == null ? null : PlayerStats.qualityOptions(player))
+                + ",\"emotes\":" + json(tv.retwitch.mod.emotes.EmoteCache.diagnostics(ChannelTracker.getCurrentChannelId()))
                 + ",\"player\":" + json(player == null ? null : PlayerStats.call(player, "getState") + ", "
                         + PlayerStats.snapshot(player)) + "}";
     }

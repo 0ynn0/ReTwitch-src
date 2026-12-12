@@ -269,6 +269,9 @@ public final class VaftServer {
             failedTarget = kind + " " + VaftLog.describe(target);
 
             Route route = "master".equals(kind) ? routes.get(routeKey(target)) : null;
+            if ("master".equals(kind) && VaftLog.isOn()) {
+                VaftLog.log("master request " + VaftLog.describe(target) + ": " + masterRequestProfile(target));
+            }
             long started = System.currentTimeMillis();
             Upstream upstream = "master".equals(kind) ? fetchMaster(target, route) : fetch(target);
             String body = upstream.body;
@@ -317,6 +320,30 @@ public final class VaftServer {
             } catch (Throwable ignored) {
                 // best-effort
             }
+        }
+    }
+
+    /** Only playback-profile fields, never tokens, signatures or account/session identifiers. */
+    static String masterRequestProfile(String url) {
+        try {
+            String query = new java.net.URI(url).getRawQuery();
+            java.util.Map<String, String> values = new java.util.LinkedHashMap<>();
+            if (query != null) for (String pair : query.split("&")) {
+                int split = pair.indexOf('=');
+                if (split < 0) continue;
+                String key = java.net.URLDecoder.decode(pair.substring(0, split), "UTF-8");
+                if (!java.util.Arrays.asList("token", "allow_source", "fast_bread", "supported_codecs",
+                        "platform", "player_backend", "include_unavailable").contains(key)) continue;
+                String value = java.net.URLDecoder.decode(pair.substring(split + 1), "UTF-8");
+                if ("token".equals(key)) {
+                    value = new org.json.JSONObject(value).optString("player_type", "unknown");
+                    key = "player_type";
+                }
+                values.put(key, value.matches("[a-zA-Z0-9_,.-]{1,64}") ? value : "other");
+            }
+            return values.toString();
+        } catch (Exception ignored) {
+            return "profile unavailable";
         }
     }
 
