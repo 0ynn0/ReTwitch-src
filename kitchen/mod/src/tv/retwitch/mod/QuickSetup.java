@@ -11,7 +11,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,13 +25,11 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import tv.retwitch.mod.emotes.EmoteSettings;
 
@@ -183,13 +180,12 @@ final class QuickSetup {
                 toggle(Toggles.PLAYER_GESTURES), toggle(Toggles.PLAYER_SWIPE_FULLSCREEN), toggle(Toggles.AUTO_RELOAD),
                 toggle(Toggles.NO_AUTOPLAY), optional(Toggles.BATTERY_LABEL), optional(Toggles.PIP_REPLAY)));
         steps.add(new Step(t("Прокси трансляций", "Stream proxy"),
-                t("Из России Twitch отдаёт только транскоды до 720p, исходное качество (1080p и выше) приходит через прокси. "
-                                + "Мод сам проверит прокси ReYohoho и выберет работающий",
-                        "From Russia Twitch serves only transcodes up to 720p, the source quality (1080p and up) comes through a "
-                                + "proxy. The mod checks the ReYohoho proxies and picks one that works"),
+                t("Если Twitch ограничивает качество, «Авто» сравнит серверы для открытого канала. Выбранный вручную сервер сохранится.",
+                        "If Twitch limits quality, Auto compares servers for the current channel. Any server you selected manually stays selected."),
                 0,
-                new Item(t("Прокси ReYohoho", "ReYohoho proxy"), () -> ProxySettings.getSelected() != ProxyBackend.DISABLED,
-                        QuickSetup::setProxy, 0, 0, false, Strings.isRussian())));
+                new Item(t("Прокси ReYohoho", "ReYohoho proxy"), () -> ProxySettings.getSelected().isActive(),
+                        (c, on) -> ProxySettings.setSelected(c, on ? ProxyBackend.AUTO : ProxyBackend.DISABLED),
+                        0, 0, false, Strings.isRussian())));
         steps.add(new Step(t("Главная", "Home"),
                 t("Выберите стартовую вкладку «Отслеживаемое», компактную ленту или дополнительные сведения о каналах.",
                         "Choose Following at startup, a compact Live feed or more information about channels."),
@@ -204,63 +200,6 @@ final class QuickSetup {
                 SettingsPreview.PLAYER,
                 toggle(Toggles.DOWNLOAD_BUTTON), toggle(Toggles.LIVE_RECORD)));
         return steps;
-    }
-
-    /** ReYohoho proxies in order of preference; the wizard picks the first that returns a playlist. */
-    private static final ProxyBackend[] PROXIES = {ProxyBackend.RTE_PROXY4, ProxyBackend.RTE_PROXY5,
-            ProxyBackend.RTE_PROXY6, ProxyBackend.RTE_PROXY7};
-    private static volatile ProxyBackend workingProxy;
-    private static final AtomicInteger proxiesFailed = new AtomicInteger();
-    /** "Turn on" came before any probe answered: the first working one is selected when it does. */
-    private static volatile Context proxyWanted;
-
-    /** Probes every proxy against the health-check channel, as the proxy picker does. */
-    private static void probeProxies() {
-        workingProxy = null;
-        proxiesFailed.set(0);
-        proxyWanted = null;
-        Uri usher = SettingsHook.referenceUsherUri();
-        for (ProxyBackend backend : PROXIES) {
-            Uri probe = backend.buildUri(usher, SettingsHook.HEALTH_CHECK_CHANNEL, false, null);
-            new Thread(() -> {
-                boolean ok = probe != null && ProxyHealth.check(probe, backend.httpProxy()).ok;
-                new Handler(Looper.getMainLooper()).post(() -> proxyAnswered(backend, ok));
-            }, "RTQuickSetupProxy").start();
-        }
-    }
-
-    private static void proxyAnswered(ProxyBackend backend, boolean ok) {
-        if (ok && workingProxy == null) {
-            workingProxy = backend;
-            Context wanted = proxyWanted;
-            if (wanted != null) {
-                proxyWanted = null;
-                selectProxy(wanted, backend);
-            }
-        } else if (!ok && proxiesFailed.incrementAndGet() == PROXIES.length && proxyWanted != null) {
-            Toast.makeText(proxyWanted, t("Прокси сейчас не отвечают, выберите в настройках: Сеть и доступ",
-                    "The proxies don't answer now, pick one in the settings: Network and access"), Toast.LENGTH_LONG).show();
-            proxyWanted = null;
-        }
-    }
-
-    private static void setProxy(Context context, boolean on) {
-        if (!on) {
-            ProxySettings.setSelected(context, ProxyBackend.DISABLED);
-        } else if (workingProxy != null) {
-            selectProxy(context, workingProxy);
-        } else if (proxiesFailed.get() < PROXIES.length) {
-            proxyWanted = context.getApplicationContext();
-        } else {
-            Toast.makeText(context, t("Прокси сейчас не отвечают, выберите в настройках: Сеть и доступ",
-                    "The proxies don't answer now, pick one in the settings: Network and access"), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private static void selectProxy(Context context, ProxyBackend backend) {
-        ProxySettings.setSelected(context, backend);
-        Toast.makeText(context, Strings.pickf("Прокси трансляций: %s", "Stream proxy: %s", backend.label()),
-                Toast.LENGTH_SHORT).show();
     }
 
     static void install(Application application) {
@@ -363,7 +302,6 @@ final class QuickSetup {
             return insets;
         });
         dialog.setContentView(page);
-        probeProxies();
         Window window = dialog.getWindow();
         if (window != null) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);

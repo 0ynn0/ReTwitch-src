@@ -183,6 +183,32 @@ Notification permission,Разрешение на уведомления,Permiso
 no data,нет данных,sin datos,PushRegistration.java:70
 FCM token,FCM-токен,Token de FCM,PushRegistration.java:82 PushRegistration.java:86
 not issued,не получен,no emitido,PushRegistration.java:84
+proxy16 · DDG · no OAuth,proxy16 · DDG · без OAuth,proxy16 · DDG · sin OAuth,ProxyBackend.java:115
+Test · lofigirl,Тест · lofigirl,Prueba · lofigirl,ProxyScan.java:74
+Refresh all,Обновить все,Actualizar todo,ProxyScan.java:100 ProxyScan.java:116 SettingsHook.java:1448
+Checked %d of %d,Проверено %d из %d,Comprobados %d de %d,ProxyScan.java:117
+Server check failed,Не удалось проверить серверы,No se pudieron comprobar los servidores,ProxyScan.java:138
+✓ %s%s%d ms,✓ %s%s%d мс,✓ %s%s%d ms,ProxyScan.java:146
+Direct channel,Канал идёт напрямую,Conexión directa al canal,ProxyScan.java:150
+Overloaded · %s,Перегрузка · %s,Sobrecarga · %s,ProxyScan.java:151
+TLS error,Ошибка TLS,Error de TLS,ProxyScan.java:152
+Missing DDG marker,Нет подтверждения DDG,Falta la confirmación de DDG,ProxyScan.java:153
+SHA-256 mismatch,Неверная сумма SHA-256,El hash SHA-256 no coincide,ProxyScan.java:154
+Stream unavailable · HTTP %d,Стрим недоступен · HTTP %d,Directo no disponible · HTTP %d,ProxyScan.java:155
+Invalid response,Некорректный ответ,Respuesta no válida,ProxyScan.java:157
+Request timed out,Таймаут,Tiempo de espera agotado,ProxyScan.java:159
+Connection failed,Обрыв соединения,Error de conexión,ProxyScan.java:160
+"%s · %d of 51,200 bytes",%s · %d из 51 200 байт,%s · %d de 51 200 bytes,ProxyScan.java:161
+This channel uses Twitch directly,Этот канал доступен напрямую через Twitch,Este canal se reproduce directamente desde Twitch,QualityProxy.java:98
+Playlist via %s,Плейлист через %s,Lista de reproducción a través de %s,QualityProxy.java:102
+%s unavailable. Playlist via %s,%s недоступен. Плейлист через %s,%s no disponible. Lista de reproducción a través de %s,QualityProxy.java:105
+"If Twitch limits quality, Auto compares servers for the current channel. Any server you selected manually stays selected.","Если Twitch ограничивает качество, «Авто» сравнит серверы для открытого канала. Выбранный вручную сервер сохранится.","Si Twitch limita la calidad, el modo automático compara servidores para el canal actual. Se mantiene el servidor que hayas seleccionado manualmente.",QuickSetup.java:183
+Twitch supplies the available qualities directly.,Twitch отдаёт список качеств напрямую.,Twitch proporciona directamente la lista de calidades disponibles.,SettingsHook.java:1076
+ReTwitch compares servers for the best available quality.,Мод сравнивает серверы и выбирает лучшее доступное качество.,ReTwitch compara los servidores y elige la mejor calidad disponible.,SettingsHook.java:1077
+Applies the next time you open a video. Only the list of qualities goes through the proxy. You can still select a resolution in the player.,Выбор действует со следующего открытия видео. Через прокси идёт только список качеств. Разрешение в плеере можно менять отдельно.,Se aplica al abrir el siguiente vídeo. Solo la lista de calidades pasa por el proxy. Puedes seguir eligiendo la resolución en el reproductor.,SettingsHook.java:1078
+"When enabled, the server is selected automatically.",При включении сервер выбирается автоматически.,"Al activarlo, el servidor se selecciona automáticamente.",SettingsHook.java:1081
+Choose server,Выбор сервера,Elegir servidor,SettingsHook.java:1086
+Third-party servers,Сторонние,Servidores de terceros,Strings.java:694
 What should the player hide?,Что скрыть в плеере?,¿Qué quieres ocultar en el reproductor?,QuickSetup.java:122
 Select the buttons and hints to remove from the video.,"Отметьте кнопки и подсказки, которые хотите убрать с видео.",Marca los botones y avisos que quieres quitar del vídeo.,QuickSetup.java:123
 What should chat hide?,Что скрыть в чате?,¿Qué quieres ocultar en el chat?,QuickSetup.java:127
@@ -203,14 +229,11 @@ Player,Плеер,Reproductor,QuickSetup.java:169 Strings.java:780
 "Highest quality on Wi-Fi right away, brightness and volume by swiping the edges in full screen, swipe to full screen, a frozen stream restarts itself","Сразу максимальное качество по Wi-Fi, яркость и громкость свайпом по краям в полном экране, свайп в полный экран, перезапуск зависшего стрима","Máxima calidad en Wi-Fi desde el inicio, brillo y volumen deslizando por los bordes en pantalla completa, deslizar para pantalla completa, un stream congelado se reinicia solo",QuickSetup.java:170
 Highest quality on Wi-Fi,Максимальное качество по Wi-Fi,Máxima calidad en Wi-Fi,QuickSetup.java:175
 Stream proxy,Прокси трансляций,Proxy de stream,QuickSetup.java:185 SettingsHook.java:1076
-"From Russia Twitch serves only transcodes up to 720p, the source quality (1080p and up) comes through a proxy. The mod checks the ReYohoho proxies and picks one that works","Из России Twitch отдаёт только транскоды до 720p, исходное качество (1080p и выше) приходит через прокси. Мод сам проверит прокси ReYohoho и выберет работающий","Desde Rusia, Twitch solo ofrece transcodificaciones de hasta 720p; la calidad original (1080p o más) llega a través de un proxy. El mod comprueba los proxies de ReYohoho y elige uno que funcione",QuickSetup.java:186
 ReYohoho proxy,Прокси ReYohoho,Proxy de ReYohoho,QuickSetup.java:191
 "Choose Following at startup, a compact Live feed or more information about channels.","Выберите стартовую вкладку «Отслеживаемое», компактную ленту или дополнительные сведения о каналах.","Elige si abrir «Siguiendo» al iniciar, usar la lista compacta en «En directo» o ver más información sobre los canales.",QuickSetup.java:194
 Open Following,Открывать «Отслеживаемое»,Abrir Siguiendo,QuickSetup.java:197
 Downloads and recording,Скачивание и запись,Descargas y grabación,QuickSetup.java:201
 "Player buttons: download a VOD or a clip in the quality you pick, record a stream to the phone","Кнопки на плеере: скачать VOD или клип в выбранном качестве, записать трансляцию на телефон","Botones del reproductor: descargar un VOD o un clip en la calidad que elijas, grabar un stream en el teléfono",QuickSetup.java:202
-"The proxies don't answer now, pick one in the settings: Network and access","Прокси сейчас не отвечают, выберите в настройках: Сеть и доступ",Los proxies no responden ahora; elige uno en los ajustes: Red y acceso,QuickSetup.java:241 QuickSetup.java:255
-Stream proxy: %s,Прокси трансляций: %s,Proxy de stream: %s,QuickSetup.java:262
 Skip all,Пропустить всё,Omitir todo,QuickSetup.java:401
 Finish setup,Завершить,Terminar,QuickSetup.java:401
 Skip,Пропустить,Omitir,QuickSetup.java:474
@@ -878,13 +901,10 @@ Just refresh,Только обновить,Solo actualizar,Strings.java:661
 "Refreshing 7TV, BTTV and FFZ emotes...","Обновляю эмоуты 7TV, BTTV и FFZ...","Actualizando los emotes de 7TV, BTTV y FFZ...",Strings.java:665
 Reset emote cache,Сбросить кэш эмоутов,Restablecer caché de emotes,Strings.java:669
 "An emote was added or removed but here it's the old one? ""Just refresh"" fetches the 7TV, BTTV and FFZ sets again. ""Reset"" also downloads every image again.","Эмоут добавили или удалили, а здесь он старый? «Только обновить» заново запросит наборы 7TV, BTTV и FFZ. «Сбросить» ещё и перекачает все картинки.","¿Se ha añadido o eliminado un emote, pero aquí sigue apareciendo el antiguo? «Solo actualizar» vuelve a obtener los conjuntos de 7TV, BTTV y FFZ. «Restablecer» además vuelve a descargar todas las imágenes.",Strings.java:674
-Proxy server (LIVE/VOD),Прокси-сервер (LIVE/VOD),Servidor proxy (DIRECTO/VOD),Strings.java:685
 Proxy failed -- playing straight from Twitch,Прокси не ответил - поток напрямую с Twitch,El proxy ha fallado; se reproducirá directamente desde Twitch,Strings.java:689
 Other,Другое,Otro,Strings.java:702
  - checking..., - проверка..., - comprobando...,Strings.java:706
- - ✓ works, - ✓ работает, - ✓ funciona,Strings.java:710
 Drops don't count,Drops не засчитываются,Los Drops no cuentan,Strings.java:718
- - ✗ no response, - ✗ не отвечает, - ✗ sin respuesta,Strings.java:722
 Custom proxy URL,Свой URL прокси,URL del proxy personalizada,Strings.java:730
 https://example.com/https://usher...  or  .../playlist/{channel},https://example.com/https://usher...  или  .../playlist/{channel},https://example.com/https://usher...  o  .../playlist/{channel},Strings.java:734
 "Enter a URL template. ""{url}"" is replaced with the whole original usher request, ""{channel}"" - with the channel name. If neither placeholder is present, the original usher request is appended to the end of the path (as with the ReYohoho proxies).","Укажите шаблон адреса. ""{url}"" будет заменён на весь исходный usher-запрос, ""{channel}"" - на имя канала. Если нет ни одного плейсхолдера, исходный usher-запрос будет добавлен в конец пути (как для проксей ReYohoho).","Introduce una plantilla de URL. «{url}» se sustituye por la solicitud usher original completa y «{channel}», por el nombre del canal. Si no incluyes ninguno de los marcadores, la solicitud usher original se añadirá al final de la ruta (como ocurre con los proxies de ReYohoho).",Strings.java:740

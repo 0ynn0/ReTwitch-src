@@ -30,8 +30,6 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 import tv.retwitch.mod.emotes.EmoteCache;
 import tv.retwitch.mod.emotes.EmoteSettings;
@@ -1073,7 +1071,19 @@ public final class SettingsHook {
     private static void networkPage(SettingsScreen s) {
         final Context c = s.context;
         s.section(t("Прокси", "Proxy"));
-        s.action(t("Прокси трансляций", "Stream proxy"), ProxySettings.getSelected().label(), () -> showProxyDialog(c));
+        ProxyBackend selected = ProxySettings.getSelected();
+        s.markNew("0.5.60-beta")
+                .compare(t("Twitch отдаёт список качеств напрямую.", "Twitch supplies the available qualities directly."),
+                        t("Мод сравнивает серверы и выбирает лучшее доступное качество.", "ReTwitch compares servers for the best available quality."))
+                .note(t("Выбор действует со следующего открытия видео. Через прокси идёт только список качеств. Разрешение в плеере можно менять отдельно.",
+                        "Applies the next time you open a video. Only the list of qualities goes through the proxy. You can still select a resolution in the player."))
+                .toggle(t("Прокси трансляций", "Stream proxy"),
+                        t("При включении сервер выбирается автоматически.", "When enabled, the server is selected automatically."),
+                        selected.isActive(), false, on -> {
+                            ProxySettings.setSelected(c, on ? ProxyBackend.AUTO : ProxyBackend.DISABLED);
+                            s.refreshIfVisible();
+                        });
+        s.action(t("Выбор сервера", "Choose server"), selected.label(), () -> showProxyDialog(s));
         s.toggle(Toggles.CHAT_PROXY);
         s.hint(t("Прокси нужен, когда Twitch медленный или недоступен. Рекламу убирает не он, а блокировка из раздела «Реклама».",
                 "A proxy helps when Twitch is slow or unreachable. It doesn't remove ads: the Ads section does."));
@@ -1279,7 +1289,7 @@ public final class SettingsHook {
      * their own group, above the public anti-ad proxies, instead of one flat
      * list.
      */
-    private static final class ProxyRow {
+    static final class ProxyRow {
         final String header;         // non-null => group header
         final ProxyBackend backend;  // non-null => selectable backend
         volatile String statusSuffix = "";
@@ -1309,6 +1319,7 @@ public final class SettingsHook {
     private static List<ProxyRow> buildProxyRows() {
         List<ProxyRow> rows = new ArrayList<>();
         rows.add(ProxyRow.item(ProxyBackend.DISABLED));
+        rows.add(ProxyRow.item(ProxyBackend.AUTO));
 
         rows.add(ProxyRow.header(Strings.proxyGroupReYohoho()));
         for (ProxyBackend b : ProxyBackend.values()) {
@@ -1329,7 +1340,8 @@ public final class SettingsHook {
         return rows;
     }
 
-    private static void showProxyDialog(final Context context) {
+    private static void showProxyDialog(SettingsScreen screen) {
+        Context context = screen.context;
         final List<ProxyRow> rows = buildProxyRows();
         final ProxyBackend current = ProxySettings.getSelected();
         int checkedRow = 0;
@@ -1398,115 +1410,49 @@ public final class SettingsHook {
                         ? (CheckedTextView) convertView
                         : (CheckedTextView) View.inflate(
                                 context, android.R.layout.simple_list_item_single_choice, null);
-                ctv.setText(row.label());
+                ctv.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ctv.setSingleLine(false);
+                ctv.setMaxLines(5);
+                ctv.setMinHeight(dp(context, 52));
+                ctv.setPaddingRelative(dp(context, 18), dp(context, 8), dp(context, 16), dp(context, 8));
+                ctv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                android.text.SpannableString label = new android.text.SpannableString(row.label());
+                int detail = label.toString().indexOf('\n');
+                if (detail >= 0) label.setSpan(new android.text.style.RelativeSizeSpan(0.87f),
+                        detail + 1, label.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ctv.setText(label);
                 return ctv;
             }
         };
 
-        // Note: AlertDialog silently drops setMessage() when
-        // setSingleChoiceItems() is also used, so any per-backend caveat has
-        // to ride in the row label (see ProxyBackend) rather than as dialog
-        // body text here.
-        new AlertDialog.Builder(context)
-                .setTitle(Strings.proxyTitle())
-                .setSingleChoiceItems(adapter, checkedRow, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        ProxyRow row = rows.get(which);
-                        if (row.isHeader()) {
-                            return; // headers are disabled, but guard anyway
-                        }
-                        ProxyBackend chosen = row.backend;
-                        dialog.dismiss();
-                        if (chosen.needsCustomUrl()) {
-                            showCustomUrlDialog(context);
-                        } else {
-                            ProxySettings.setSelected(context, chosen);
-                            showRestartNoticeDialog(context, chosen);
-                        }
+        // The system AlertDialog title truncates the fallback server after two lines.
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        TextView heading = new TextView(builder.getContext());
+        heading.setTextAppearance(android.R.style.TextAppearance_Material_Title);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        heading.setPadding(dp(context, 20), dp(context, 16), dp(context, 20), dp(context, 12));
+        AlertDialog picker = builder.setCustomTitle(heading)
+                .setSingleChoiceItems(adapter, checkedRow, (dialog, which) -> {
+                    ProxyBackend chosen = rows.get(which).backend;
+                    if (chosen == null) return;
+                    dialog.dismiss();
+                    if (chosen.needsCustomUrl()) {
+                        showCustomUrlDialog(screen);
+                    } else {
+                        ProxySettings.setSelected(context, chosen);
+                        screen.refreshIfVisible();
+                        showRestartNoticeDialog(context, chosen);
                     }
                 })
+                .setNeutralButton(Strings.pick("Обновить все", "Refresh all"), null)
                 .setNegativeButton(Strings.close(), null)
                 .show();
-
-        measureHealth(rows, adapter);
+        new ProxyScan(picker, heading, adapter, rows).start(false);
     }
 
-    /**
-     * Fixed, always-live reference channel used to health-check every proxy.
-     * lofigirl streams 24/7, so a probe against it is a stable "does a
-     * playlist actually come back through this proxy" signal regardless of
-     * what (if anything) the user is currently watching. See {@link ProxyHealth}
-     * for why a real playlist GET is used instead of a bare TCP ping.
-     */
-    static final String HEALTH_CHECK_CHANNEL = "lofigirl";
-
-    /** Synthetic live usher URL for {@link #HEALTH_CHECK_CHANNEL}, the same shape Twitch itself builds. */
-    static Uri referenceUsherUri() {
-        return Uri.parse("https://usher.ttvnw.net/api/channel/hls/" + HEALTH_CHECK_CHANNEL
-                + ".m3u8?allow_source=true&allow_audio_only=true&fast_bread=true&type=any&player=twitchweb");
-    }
-
-    /**
-     * Kicks off a background health check for every selectable backend and
-     * appends the outcome to that row's label as results trickle in. Each
-     * probe builds the backend's own request for the reference channel (via
-     * {@link ProxyBackend#buildUri}) and confirms a real {@code #EXTM3U}
-     * manifest comes back -- a bare ping was misleading for both PerfProd
-     * (Cloudflare answers even when the origin is dead/forbidden) and
-     * ReYohoho (bare host 404s but the passthrough works); see
-     * {@link ProxyHealth}. Runs after the dialog is already shown so the
-     * picker never blocks on network I/O -- rows start out as "checking..." and
-     * fill in over the next few seconds.
-     */
-    private static void measureHealth(final List<ProxyRow> rows, final BaseAdapter adapter) {
-        final String savedCustomUrl = ProxySettings.getCustomUrl();
-        final Uri referenceUsher = referenceUsherUri();
-        final Handler mainHandler = new Handler(Looper.getMainLooper());
-        ExecutorService executor = Executors.newFixedThreadPool(8);
-        for (ProxyRow row : rows) {
-            if (row.isHeader() || row.backend == ProxyBackend.DISABLED) {
-                continue;
-            }
-            final ProxyRow itemRow = row;
-            final ProxyBackend backend = row.backend;
-            final String customUrl = backend.needsCustomUrl() ? savedCustomUrl : null;
-            final Uri probeUri = backend.buildUri(referenceUsher, HEALTH_CHECK_CHANNEL, false, customUrl);
-            if (probeUri == null) {
-                continue; // nothing to probe (e.g. custom URL not entered yet)
-            }
-            itemRow.statusSuffix = Strings.proxyChecking();
-            executor.submit(new Runnable() {
-                @Override
-                public void run() {
-                    final ProxyHealth.Result result = ProxyHealth.check(probeUri, backend.httpProxy());
-                    mainHandler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            itemRow.statusSuffix = formatStatus(result);
-                            adapter.notifyDataSetChanged();
-                        }
-                    });
-                }
-            });
-        }
-        executor.shutdown();
-        adapter.notifyDataSetChanged(); // show the "checking..." placeholders right away
-    }
-
-    private static String formatStatus(ProxyHealth.Result result) {
-        if (result == null) {
-            return "";
-        }
-        if (result.ok) {
-            return Strings.proxyWorks();
-        }
-        return result.httpCode > 0
-                ? Strings.proxyHttpError(result.httpCode)
-                : Strings.proxyNoResponse();
-    }
-
-    private static void showCustomUrlDialog(Context context) {
+    private static void showCustomUrlDialog(SettingsScreen screen) {
+        Context context = screen.context;
         final EditText input = new EditText(context);
         input.setInputType(InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_CLASS_TEXT);
         input.setHint(Strings.customUrlHint());
@@ -1524,6 +1470,7 @@ public final class SettingsHook {
                         String url = input.getText().toString().trim();
                         ProxySettings.setCustomUrl(context, url);
                         ProxySettings.setSelected(context, ProxyBackend.CUSTOM);
+                        screen.refreshIfVisible();
                         showRestartNoticeDialog(context, ProxyBackend.CUSTOM);
                     }
                 })

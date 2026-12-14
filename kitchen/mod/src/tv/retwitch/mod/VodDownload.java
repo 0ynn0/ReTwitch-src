@@ -398,11 +398,11 @@ final class VodDownload {
                     .appendQueryParameter("player", "twitchweb")
                     .appendQueryParameter("platform", "web")
                     .build();
-            Uri proxied = ProxySettings.maybeGetProxyUri(usher, true);
-            String url = (proxied != null ? proxied : usher).toString();
-            return variants(url, fetch(HTTP, url));
+            String url = usher.toString();
+            String master = new QualityProxy.Session().master(url, true, false);
+            return variants(url, master != null ? master : fetch(HTTP, url));
         } catch (Throwable t) {
-            Log.w(TAG, "own VOD master failed: " + t);
+            Log.w(TAG, "own VOD master failed: " + t.getClass().getSimpleName());
             return null;
         }
     }

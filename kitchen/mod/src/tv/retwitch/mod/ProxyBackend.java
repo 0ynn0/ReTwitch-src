@@ -1,7 +1,5 @@
 package tv.retwitch.mod;
 
-import android.net.Uri;
-
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 
@@ -28,10 +26,8 @@ import java.net.Proxy;
  *       {@code /vod/<videoId>?query...} with an ordinary query string works.</li>
  *   <li>{@link Kind#URL_SUFFIX} (ReYohoho): expect Twitch's own,
  *       already-built usher URL appended verbatim right after their own
- *       domain -- {@code https://host/https://usher.ttvnw.net/...}. When the
- *       user is logged in, the OAuth token is also tacked on as the
- *       {@code auth} query parameter so the proxy can fetch the playlist on
- *       the user's behalf (see {@link #withUserAuth}).</li>
+ *       domain. Only the direct ReYohoho entries may receive an account
+ *       header, on the master request itself.</li>
  *   <li>{@link Kind#HTTP_PROXY} (TTV LOL PRO 2.x): a plain HTTP proxy
  *       ({@code host:port}) that only accepts {@code CONNECT} to Twitch hosts.
  *       Twitch's own usher request goes through it unchanged, token and all
@@ -41,10 +37,25 @@ import java.net.Proxy;
  */
 public enum ProxyBackend {
     DISABLED(Kind.DISABLED, null, null),
-    RTE_PROXY4(Kind.URL_SUFFIX, "ReYohoho (proxy4)", "https://proxy4.rte.net.ru/"),
-    RTE_PROXY5(Kind.URL_SUFFIX, "ReYohoho (proxy5)", "https://proxy5.rte.net.ru/"),
-    RTE_PROXY6(Kind.URL_SUFFIX, "ReYohoho (proxy6)", "https://proxy6.rte.net.ru/"),
-    RTE_PROXY7(Kind.URL_SUFFIX, "ReYohoho (proxy7)", "https://proxy7.rte.net.ru/"),
+    AUTO(Kind.AUTO, null, null),
+    // Quality 2.8.19. Prefer distinct networks. The DDG relay is always last in Auto.
+    RTE_PROXY4("proxy4"),
+    RTE_PROXY7("proxy7"),
+    RTE_PROXY5("proxy5"),
+    RTE_BACKUP_RO("proxy-backup-ro"),
+    RTE_PROXY6("proxy6"),
+    RTE_PROXY9("proxy9"),
+    RTE_PROXY13("proxy13"),
+    RTE_PROXY8("proxy8"),
+    RTE_PROXY10("proxy10"),
+    RTE_PROXY14("proxy14"),
+    RTE_PROXY18("proxy18"),
+    RTE_PROXY15("proxy15"),
+    RTE_PROXY11("proxy11"),
+    RTE_PROXY20("proxy20"),
+    RTE_PROXY19("proxy19"),
+    RTE_PROXY17("proxy17"),
+    RTE_PROXY16(Kind.RELAY, null, "https://proxy16.eventlab.dev/"),
     LUMINOUS_EU(Kind.CHANNEL_PATH, "Luminous (EU)", "https://eu.luminous.dev"),
     LUMINOUS_EU2(Kind.CHANNEL_PATH, "Luminous (EU2)", "https://eu2.luminous.dev"),
     LUMINOUS_AS(Kind.CHANNEL_PATH, "Luminous (AS)", "https://as.luminous.dev"),
@@ -54,7 +65,7 @@ public enum ProxyBackend {
     CUSTOM(Kind.CUSTOM, null, null);
 
     private enum Kind {
-        DISABLED, CHANNEL_PATH, TTV_LOL, URL_SUFFIX, HTTP_PROXY, CUSTOM
+        DISABLED, AUTO, RELAY, CHANNEL_PATH, TTV_LOL, URL_SUFFIX, HTTP_PROXY, CUSTOM
     }
 
     /**
@@ -77,6 +88,16 @@ public enum ProxyBackend {
     private final Kind kind;
     private final String baseUrl;
 
+    ProxyBackend(String name) {
+        this(Kind.URL_SUFFIX, "ReYohoho (" + name + ")", "https://" + name + ".rte.net.ru"
+                + ("proxy19".equals(name) ? ":9443/" : "/"));
+    }
+
+    static ProxyBackend saved(String name) {
+        if (name != null) for (ProxyBackend backend : values()) if (backend.name().equals(name)) return backend;
+        return DISABLED;
+    }
+
     ProxyBackend(Kind kind, String fixedLabel, String baseUrl) {
         this.kind = kind;
         this.fixedLabel = fixedLabel;
@@ -88,11 +109,19 @@ public enum ProxyBackend {
         switch (kind) {
             case DISABLED:
                 return Strings.proxyDisabled();
+            case AUTO:
+                return Strings.pick("Авто", "Auto");
+            case RELAY:
+                return Strings.pick("proxy16 · DDG · без OAuth", "proxy16 · DDG · no OAuth");
             case CUSTOM:
                 return Strings.proxyCustom();
             default:
                 return fixedLabel;
         }
+    }
+
+    String shortLabel() {
+        return isReYohoho() ? baseUrl.substring("https://".length(), baseUrl.indexOf('.')) : label();
     }
 
     public boolean needsCustomUrl() {
@@ -130,15 +159,15 @@ public enum ProxyBackend {
 
     /** ReYohoho hosts tunnel arbitrary usher URLs (live + VOD) rather than being ad-proxies; used to group them separately in the picker. */
     public boolean isReYohoho() {
-        return kind == Kind.URL_SUFFIX;
+        return kind == Kind.URL_SUFFIX || kind == Kind.RELAY;
     }
 
     /**
      * Luminous / PerfProd build the master with their own anonymous token, so the playback session isn't the
-     * viewer's and Drops don't count (measured on a device, 2026-11-08). The rest pass the account through.
+     * viewer's and Drops don't count. The protected relay also receives no account header.
      */
     public boolean countsDrops() {
-        return kind != Kind.CHANNEL_PATH && kind != Kind.TTV_LOL;
+        return kind != Kind.CHANNEL_PATH && kind != Kind.TTV_LOL && kind != Kind.RELAY;
     }
 
     /** Public anti-ad playlist proxies (Luminous / PerfProd / TTV LOL PRO), grouped together in the picker. */
@@ -146,128 +175,43 @@ public enum ProxyBackend {
         return kind == Kind.CHANNEL_PATH || kind == Kind.TTV_LOL || kind == Kind.HTTP_PROXY;
     }
 
-    /**
-     * @param originalUri the Uri Twitch itself built for the live usher
-     *                    playlist request -- used verbatim by
-     *                    {@link Kind#URL_SUFFIX} / {@link Kind#HTTP_PROXY} providers
-     * @param channel     plain channel/login name (live) or numeric video id
-     *                    (VOD) extracted from {@code originalUri} -- used by
-     *                    {@link Kind#CHANNEL_PATH} / {@link Kind#TTV_LOL}
-     *                    providers to build their own request
-     * @param isVod       whether this is a VOD request. Luminous/PerfProd
-     *                    build a {@code /vod/<id>} request instead of
-     *                    {@code /playlist/<channel>}; ReYohoho/custom ignore
-     *                    it and just relay {@code originalUri}
-     * @param customTemplate only used by {@link #CUSTOM}: a URL containing
-     *                       a {@code {url}} and/or {@code {channel}}
-     *                       placeholder, or (if neither is present) a base
-     *                       URL that the full original request gets
-     *                       appended to
-     */
-    Uri buildUri(Uri originalUri, String channel, boolean isVod, String customTemplate) {
+    String base() {
+        return isReYohoho() ? baseUrl : null;
+    }
+
+    boolean canAuthorize(String url, boolean privateViewing) {
+        return !privateViewing && kind == Kind.URL_SUFFIX
+                && url.startsWith(baseUrl + "https://usher.ttvnw.net/");
+    }
+
+    boolean validRelay(String marker) {
+        return kind != Kind.RELAY || "eventlab-ddg".equals(marker);
+    }
+
+    /** Source already has allow_source=true. The slug is a validated Twitch login or numeric VOD id. */
+    String masterUrl(String source, String slug, boolean vod, String custom) {
+        if (vod && !supportsVod()) return null;
         switch (kind) {
             case CHANNEL_PATH:
-                if (channel == null || channel.isEmpty()) {
-                    return null;
-                }
-                return Uri.parse(baseUrl + (isVod ? "/vod/" : "/playlist/") + Uri.encode(channel))
-                        .buildUpon()
-                        .appendQueryParameter("allow_source", "true")
-                        .appendQueryParameter("allow_audio_only", "true")
-                        .appendQueryParameter("allow_spectre", "false")
-                        .appendQueryParameter("fast_bread", "true")
-                        .appendQueryParameter("type", "any")
-                        .appendQueryParameter("player", "twitchweb")
-                        .build();
+                return baseUrl + (vod ? "/vod/" : "/playlist/") + slug
+                        + "?allow_source=true&allow_audio_only=true&allow_spectre=false&fast_bread=true&type=any&player=twitchweb";
             case TTV_LOL:
-                if (channel == null || channel.isEmpty()) {
-                    return null;
-                }
-                if (isVod) {
-                    // VOD accepts a plain /vod/<videoId> with an ordinary
-                    // query string (verified live), unlike the live /playlist
-                    // path which must be percent-encoded to avoid HTTP 500.
-                    return Uri.parse(baseUrl + "/vod/" + Uri.encode(channel))
-                            .buildUpon()
-                            .appendQueryParameter("allow_source", "true")
-                            .appendQueryParameter("allow_audio_only", "true")
-                            .build();
-                }
-                // .../playlist/<channel>.m3u8 + a percent-encoded query baked
-                // into the path (see TTV_LOL_ENCODED_QUERY). Built as a raw
-                // string, not via buildUpon()/appendQueryParameter(), because
-                // those would emit a real, unencoded query string -- exactly
-                // what these servers reject with HTTP 500.
-                return safeParse(baseUrl + "/playlist/" + Uri.encode(channel) + ".m3u8"
-                        + TTV_LOL_ENCODED_QUERY);
+                return vod ? baseUrl + "/vod/" + slug + "?allow_source=true&allow_audio_only=true"
+                        : baseUrl + "/playlist/" + slug + ".m3u8" + TTV_LOL_ENCODED_QUERY;
             case URL_SUFFIX:
-                return safeParse(withUserAuth(baseUrl + UriUtils.withAllowSourceTrue(originalUri).toString()));
+            case RELAY:
+                return baseUrl + source;
             case HTTP_PROXY:
-                // Usher itself; VaftServer fetches it through httpProxy().
-                return UriUtils.withAllowSourceTrue(originalUri);
+                return source;
             case CUSTOM:
-                return buildCustomUri(originalUri, channel, customTemplate);
-            case DISABLED:
+                if (custom == null || custom.trim().isEmpty()) return null;
+                String template = custom.trim();
+                if (template.contains("{url}") || template.contains("{channel}")) {
+                    return template.replace("{url}", source).replace("{channel}", slug);
+                }
+                return template + (template.endsWith("/") ? "" : "/") + source;
             default:
                 return null;
-        }
-    }
-
-    private static Uri buildCustomUri(Uri originalUri, String channel, String customTemplate) {
-        if (customTemplate == null || customTemplate.trim().isEmpty()) {
-            return null;
-        }
-        String template = customTemplate.trim();
-        boolean hasUrlPlaceholder = template.contains("{url}");
-        boolean hasChannelPlaceholder = template.contains("{channel}");
-
-        if (!hasUrlPlaceholder && !hasChannelPlaceholder) {
-            String forcedUrl = UriUtils.withAllowSourceTrue(originalUri).toString();
-            return safeParse(template.endsWith("/") ? template + forcedUrl : template + "/" + forcedUrl);
-        }
-
-        String resolved = template;
-        if (hasUrlPlaceholder) {
-            resolved = resolved.replace("{url}", UriUtils.withAllowSourceTrue(originalUri).toString());
-        }
-        if (hasChannelPlaceholder) {
-            if (channel == null || channel.isEmpty()) {
-                return null;
-            }
-            resolved = resolved.replace("{channel}", channel);
-        }
-        return safeParse(resolved);
-    }
-
-    /**
-     * Appends the logged-in user's Twitch OAuth token to a ReYohoho proxy
-     * URL as the {@code auth} query parameter, matching the convention the
-     * ReYohoho proxy expects ({@code .../usher...?...&auth=<token>}). This
-     * lets the proxy make authenticated usher requests on the user's behalf
-     * (subscriber/turbo qualities, ad handling, etc.). No-op when the user
-     * isn't logged in or private viewing is enabled.
-     *
-     * <p>Only ever called for {@link Kind#URL_SUFFIX} (the built-in ReYohoho
-     * hosts), never for {@link #CUSTOM} -- we don't leak the token to an
-     * arbitrary user-entered proxy.
-     */
-    private static String withUserAuth(String proxyUrl) {
-        if (PrivateViewing.ENABLED) {
-            return proxyUrl;
-        }
-        String token = TwitchAuth.getAuthToken();
-        if (token == null || token.isEmpty()) {
-            return proxyUrl;
-        }
-        String separator = proxyUrl.indexOf('?') >= 0 ? "&" : "?";
-        return proxyUrl + separator + "auth=" + Uri.encode(token);
-    }
-
-    private static Uri safeParse(String url) {
-        try {
-            return Uri.parse(url);
-        } catch (Throwable ignored) {
-            return null;
         }
     }
 }

@@ -60,6 +60,8 @@ public final class PlaylistSelfCheck {
         // Low-latency master URL: usher's own URL rides verbatim in our path.
         assert "https://usher.ttvnw.net/api/channel/hls/x.m3u8?a=1&b=%22c%22".equals(VaftServer.masterTargetInPath(
                 "/s3c/master/https://usher.ttvnw.net/api/channel/hls/x.m3u8?a=1&b=%22c%22", "s3c"));
+        assert "https://usher.ttvnw.net/x?a=1&b=2".equals(VaftServer.masterTargetInPath(
+                "/s3c/master/17/https://usher.ttvnw.net/x?a=1&b=2", "s3c"));
         assert "https://usher.ttvnw.net/x".equals(VaftServer.masterTargetInPath("/s3c/master/https:/usher.ttvnw.net/x", "s3c"));
         assert VaftServer.masterTargetInPath("/bad/master/https://usher.ttvnw.net/x", "s3c") == null;
         assert VaftServer.masterTargetInPath("/s3c/master?u=https%3A%2F%2Fa", "s3c") == null;

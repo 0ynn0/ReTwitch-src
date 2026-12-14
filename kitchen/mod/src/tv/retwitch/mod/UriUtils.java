@@ -23,7 +23,7 @@ final class UriUtils {
         }
         Uri.Builder builder = uri.buildUpon().clearQuery();
         for (String name : uri.getQueryParameterNames()) {
-            if ("allow_source".equals(name)) {
+            if ("allow_source".equals(name) || "auth".equalsIgnoreCase(name)) {
                 continue;
             }
             for (String value : uri.getQueryParameters(name)) {

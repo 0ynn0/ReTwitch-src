@@ -681,10 +681,6 @@ public final class Strings {
     // Proxy picker
     // ------------------------------------------------------------------
 
-    public static String proxyTitle() {
-        return pick("Прокси-сервер (LIVE/VOD)", "Proxy server (LIVE/VOD)");
-    }
-
     public static String proxyFailedToast() {
         return pick("Прокси не ответил - поток напрямую с Twitch", "Proxy failed -- playing straight from Twitch");
     }
@@ -695,7 +691,7 @@ public final class Strings {
     }
 
     public static String proxyGroupAds() {
-        return pick("Others", "Others");
+        return pick("Сторонние", "Third-party servers");
     }
 
     public static String proxyGroupOther() {
@@ -706,20 +702,8 @@ public final class Strings {
         return pick(" - проверка...", " - checking...");
     }
 
-    public static String proxyWorks() {
-        return pick(" - ✓ работает", " - ✓ works");
-    }
-
-    public static String proxyHttpError(int code) {
-        return " - ✗ HTTP " + code;
-    }
-
     public static String proxyNoDrops() {
         return pick("Drops не засчитываются", "Drops don't count");
-    }
-
-    public static String proxyNoResponse() {
-        return pick(" - ✗ не отвечает", " - ✗ no response");
     }
 
     // ------------------------------------------------------------------

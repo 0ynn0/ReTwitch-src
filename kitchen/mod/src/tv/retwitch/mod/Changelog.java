@@ -13,6 +13,17 @@ import android.text.TextUtils;
 public final class Changelog {
 
     private static final String[][] ENTRIES = {
+            {"0.5.61-beta",
+                    "В разделе «Сеть и доступ» появился режим «Авто» для прокси трансляций. Он сравнивает доступные разрешения, частоту кадров и время ответа серверов для открытого канала\n"
+                            + "Список серверов ReYohoho расширен до 17. Если выбранный сервер не отвечает или передача данных обрывается, мод пробует резервный. Ручной выбор сервера и качества видео сохраняется\n"
+                            + "В списке видно, через какой сервер открыт стрим. Кнопка «Обновить все» проверяет серверы и показывает страну, качество, время ответа или причину сбоя\n"
+                            + "При выключенном прокси список открывается без сетевых запросов, а ручная проверка проходит без авторизации Twitch\n"
+                            + "Исправлено воспроизведение через прокси с относительными ссылками в плейлисте",
+                    "Stream proxy settings under Network and access now include Auto. It compares available resolutions, frame rates and server response times for the current channel\n"
+                            + "ReYohoho now offers 17 servers. If your server stops responding or a transfer stalls, ReTwitch tries a backup and keeps your manual server and video quality choices\n"
+                            + "The server list shows which server supplied the current playlist. Refresh all checks each server and shows its country, video quality, response time or the reason it failed\n"
+                            + "With the proxy off, opening the list sends no network requests and manual checks run without Twitch account credentials\n"
+                            + "Fixed playback through proxies that use relative links in playlists"},
             {"0.5.59-beta",
                     "Если после выхода из режима «Картинка в картинке» доступны только 160p и 360p, плеер сам обновит список качеств, чтобы вернуть HD\n"
                             + "Качество, выбранное вручную в плеере, включая «Автоматически», действует до закрытия плеера. При следующем открытии снова применяется настройка мода\n"

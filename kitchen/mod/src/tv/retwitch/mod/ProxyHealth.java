@@ -1,139 +1,250 @@
 package tv.retwitch.mod;
 
-import android.net.Uri;
+import org.json.JSONObject;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.Proxy;
-import java.net.URL;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.function.LongSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-import tv.retwitch.mod.ads.SsaiSwapEngine;
-
-/**
- * Real end-to-end health check for the proxy picker, replacing the old
- * TCP-handshake "ping" (see the deleted {@code PingUtils}). A plain TCP
- * connect to :443 turned out to be misleading in both directions:
- * <ul>
- *   <li><b>False "alive":</b> the PerfProd hosts all sit behind the same
- *       Cloudflare edge, so the TCP handshake succeeds in ~35 ms even when
- *       the region's origin is dead (request then hangs) or the region
- *       replies {@code 403 Forbidden} to every playlist request.</li>
- *   <li><b>False "dead":</b> the ReYohoho hosts answer {@code 404} on
- *       {@code /} yet serve playlists perfectly through their passthrough
- *       route, so probing the bare host looks like a failure.</li>
- * </ul>
- * The only reliable signal is actually requesting a playlist in each
- * backend's own URL shape and confirming an {@code #EXTM3U} manifest comes
- * back. We probe a fixed, always-live reference channel (see
- * {@code SettingsHook.HEALTH_CHECK_CHANNEL}) so the check works even when the
- * user isn't currently watching anything.
- *
- * <p>Uses {@link HttpURLConnection} (not our vendored OkHttp, which lives in
- * a different package) to stay self-contained, and reads only the first few
- * bytes of the response before disconnecting -- enough to see the HLS magic
- * without downloading the whole master playlist.
- */
+/** Per-network history. Only measurements go here, never a URL, a credential or a playlist. */
 final class ProxyHealth {
+    static final int STATUS = 15_000, TRANSFER = 600_000, MASTER = 300_000, FAILURE = 30_000;
+    static final int BYTES = 51_200;
+    static final String SHA256 = "3371533d519c73e4e54aa8de9546db3e4cfa432f0caa9fccdd92ea25253a4262";
+    private static final Pattern COUNTRY = Pattern.compile("USER-COUNTRY(?:\",VALUE=|=)\"([A-Z]{2})\"");
+    private static final Pattern HEIGHT = Pattern.compile("RESOLUTION=\\d+x(\\d{1,5})");
+    private static final Pattern FPS = Pattern.compile("FRAME-RATE=(\\d{1,3}(?:\\.\\d+)?)");
 
-    private static final int CONNECT_TIMEOUT_MS = 6000;
-    private static final int READ_TIMEOUT_MS = 8000;
-    private static final String HLS_MAGIC = "#EXTM3U";
-    private static final int HEAD_BYTES = 16;
+    enum Issue { LOAD, HTTP, TIMEOUT, TLS, RELAY, NETWORK, INVALID, SHORT, HASH, CHANNEL, DIRECT, CANCELLED }
 
-    private ProxyHealth() {
-    }
+    static final class Sample {
+        final Issue issue;
+        int code, bytes, height, ms;
+        double fps;
+        String country, load;
+        boolean transfer;
 
-    /**
-     * Outcome of a single probe.
-     *
-     * @see #ok
-     * @see #httpCode
-     */
-    static final class Result {
-        /** {@code true} iff we got HTTP 200 with an {@code #EXTM3U} body. */
-        final boolean ok;
-        /** HTTP status we saw, or {@code -1} if no response arrived at all (connect/read timeout, DNS, TLS...). */
-        final int httpCode;
+        Sample(Issue issue) { this.issue = issue; }
+        boolean ok() { return issue == null; }
 
-        private Result(boolean ok, int httpCode) {
-            this.ok = ok;
-            this.httpCode = httpCode;
-        }
-
-        static Result ok() {
-            return new Result(true, 200);
-        }
-
-        static Result http(int code) {
-            return new Result(false, code);
-        }
-
-        static Result unreachable() {
-            return new Result(false, -1);
+        boolean beats(Sample other, int margin) {
+            if (height != other.height) return height > other.height;
+            if (fps != other.fps) return fps > other.fps;
+            return ms + margin < other.ms;
         }
     }
 
-    /**
-     * GETs {@code probeUri} and classifies the result. Never throws.
-     *
-     * @param probeUri the fully-built proxy request for the reference
-     *                 channel, or {@code null} (e.g. a custom backend with no
-     *                 URL saved yet)
-     * @param proxy    the HTTP proxy to send it through ({@link ProxyBackend#httpProxy()}): then
-     *                 {@code probeUri} is usher itself and gets an anonymous token first, as
-     *                 playback carries Twitch's own
-     * @return the {@link Result}, or {@code null} when {@code probeUri} is
-     *         {@code null} (nothing to check)
-     */
-    static Result check(Uri probeUri, Proxy proxy) {
-        if (probeUri == null) {
-            return null;
-        }
-        HttpURLConnection conn = null;
-        try {
-            Uri target = proxy != null ? SsaiSwapEngine.withAnonymousToken(probeUri) : probeUri;
-            if (target == null) {
-                return Result.unreachable();
-            }
-            URL url = new URL(target.toString());
-            conn = (HttpURLConnection) (proxy != null ? url.openConnection(proxy) : url.openConnection());
-            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(READ_TIMEOUT_MS);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestMethod("GET");
-            conn.setRequestProperty("Accept", "application/vnd.apple.mpegurl, */*");
+    static Sample status(String text) throws Exception {
+        JSONObject load = new JSONObject(text).getJSONObject("overload");
+        int busy = load.getInt("inflight"), max = load.getInt("maxInflight");
+        if (busy < 0 || max <= 0) return new Sample(Issue.INVALID);
+        Sample result = new Sample(10L * busy >= 9L * max ? Issue.LOAD : null);
+        result.load = busy + "/" + max;
+        return result;
+    }
 
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                return Result.http(code);
-            }
-            String head;
-            try (InputStream in = conn.getInputStream()) {
-                head = readHead(in);
-            }
-            return head.startsWith(HLS_MAGIC) ? Result.ok() : Result.http(200);
-        } catch (Throwable t) {
-            // Connect/read timeout (Cloudflare accepts the TCP handshake but
-            // the origin never answers), DNS, TLS, malformed URL, etc.
-            return Result.unreachable();
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.disconnect();
-                } catch (Throwable ignored) {
+    /** Read to EOF, including when a server advertises no Content-Length. The call deadline covers every read. */
+    static Sample transfer(InputStream stream, long length) throws Exception {
+        int count = 0;
+        Issue issue = Issue.SHORT;
+        if (length == -1 || length == BYTES) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            try {
+                while (count <= BYTES) {
+                    int n = stream.read(buf, 0, Math.min(buf.length, BYTES + 1 - count));
+                    if (n < 0) break;
+                    count += n;
+                    digest.update(buf, 0, n);
                 }
+                if (count == BYTES) {
+                    StringBuilder hex = new StringBuilder(64);
+                    for (byte b : digest.digest()) hex.append(Integer.toHexString(256 + (b & 255)), 1, 3);
+                    issue = SHA256.contentEquals(hex) ? null : Issue.HASH;
+                }
+            } catch (java.io.InterruptedIOException timeout) {
+                issue = Issue.TIMEOUT;
+            } catch (IOException truncated) {
+                issue = Issue.SHORT;
             }
+        }
+        Sample result = new Sample(issue);
+        result.bytes = count;
+        result.transfer = true;
+        return result;
+    }
+
+    static Sample master(String text) {
+        if (!text.startsWith("#EXTM3U\n") && !text.startsWith("#EXTM3U\r\n")) return new Sample(Issue.INVALID);
+        Sample result = new Sample(null);
+        Matcher country = COUNTRY.matcher(text);
+        if (country.find()) result.country = country.group(1);
+        boolean pending = false, variant = false;
+        for (String line : text.split("\n")) {
+            line = line.trim();
+            if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                if (pending) return new Sample(Issue.INVALID);
+                pending = true;
+                Matcher height = HEIGHT.matcher(line);
+                if (!height.find()) continue; // audio only
+                int h = Integer.parseInt(height.group(1));
+                Matcher rate = FPS.matcher(line);
+                double fps = rate.find() ? Double.parseDouble(rate.group(1)) : 0;
+                if (h > result.height || (h == result.height && fps > result.fps)) {
+                    result.height = h;
+                    result.fps = fps;
+                }
+            } else if (pending && !line.isEmpty() && !line.startsWith("#")) {
+                try {
+                    java.net.URI ref = java.net.URI.create(line);
+                    if (ref.isAbsolute() && (!"https".equals(ref.getScheme()) || ref.getHost() == null)) {
+                        return new Sample(Issue.INVALID);
+                    }
+                } catch (IllegalArgumentException invalid) {
+                    return new Sample(Issue.INVALID);
+                }
+                variant = true;
+                pending = false;
+            }
+        }
+        return variant && !pending ? result : new Sample(Issue.INVALID);
+    }
+
+    private static final class Entry {
+        final Sample sample;
+        final long expires;
+        Entry(Sample sample, long expires) { this.sample = sample; this.expires = expires; }
+    }
+
+    private final Map<String, Entry> history = new LinkedHashMap<>();
+    private final Map<String, FutureTask<Sample>> running = new HashMap<>();
+    // Concurrent IVS requests must receive their own bodies. Only the newest may update the ranking.
+    private final Map<String, Long> latest = new HashMap<>();
+    private long revision;
+    private final LongSupplier clock;
+    volatile boolean closed;
+
+    ProxyHealth(LongSupplier clock) { this.clock = clock; }
+
+    synchronized void close() {
+        closed = true;
+        history.clear();
+        latest.clear();
+        for (FutureTask<Sample> task : running.values()) task.cancel(true);
+        running.clear();
+    }
+
+    synchronized Sample get(String key) {
+        Entry entry = history.get(key);
+        if (entry == null) return null;
+        if (clock.getAsLong() < entry.expires) return entry.sample;
+        history.remove(key);
+        return null;
+    }
+
+    synchronized void put(String key, Sample sample, int ttl) {
+        if (closed || sample.issue == Issue.CANCELLED) return;
+        history.remove(key);
+        if (history.size() >= 256) history.remove(history.keySet().iterator().next());
+        history.put(key, new Entry(sample, clock.getAsLong() + (sample.ok() ? ttl : FAILURE)));
+    }
+
+    synchronized long begin(String key) {
+        long ticket = ++revision;
+        latest.put(key, ticket);
+        return ticket;
+    }
+
+    synchronized void finish(String key, long ticket, Sample value, int ttl) {
+        if (latest.remove(key, ticket) && value != null) put(key, value, ttl);
+    }
+
+    /** The owner runs on its calling worker. A cancelled waiter leaves the owner's other users alone. */
+    Sample measure(String key, int ttl, boolean force, Callable<Sample> probe) {
+        FutureTask<Sample> task;
+        boolean owner;
+        synchronized (this) {
+            if (closed) return new Sample(Issue.CANCELLED);
+            task = running.get(key);
+            if (force && task == null) history.remove(key);
+            Sample hit = get(key);
+            if (hit != null && !force) return hit;
+            owner = task == null;
+            if (owner) {
+                long ticket = begin(key);
+                task = new FutureTask<>(() -> {
+                    Sample result = null;
+                    try {
+                        result = probe.call();
+                        return result;
+                    } finally {
+                        finish(key, ticket, result, ttl);
+                    }
+                });
+                running.put(key, task);
+            }
+        }
+        try {
+            if (owner) task.run();
+            return task.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return new Sample(Issue.CANCELLED);
+        } catch (Exception failed) {
+            return new Sample(closed ? Issue.CANCELLED : Issue.NETWORK);
+        } finally {
+            if (owner) synchronized (this) { running.remove(key); }
         }
     }
 
-    private static String readHead(InputStream in) throws IOException {
-        byte[] buf = new byte[HEAD_BYTES];
-        int total = 0;
-        int n;
-        while (total < HEAD_BYTES && (n = in.read(buf, total, HEAD_BYTES - total)) != -1) {
-            total += n;
+    static String key(ProxyBackend backend, String channel) {
+        return "m:" + backend + ":" + (channel == null ? "@control" : channel);
+    }
+
+    /** Rank every reserve as well as the winner. Recheck status and transfer before using a warm sample. */
+    synchronized List<ProxyBackend> order(ProxyBackend selected, ProxyBackend last, String channel) {
+        List<ProxyBackend> ready = new ArrayList<>(), unknown = new ArrayList<>(), failed = new ArrayList<>();
+        Map<ProxyBackend, Sample> scores = new EnumMap<>(ProxyBackend.class);
+        for (ProxyBackend backend : ProxyBackend.values()) {
+            if (!backend.isReYohoho() || backend == ProxyBackend.RTE_PROXY16) continue;
+            Sample status = get("s:" + backend), transfer = get("t:" + backend);
+            // A control channel can be offline while VOD and other channels work.
+            Sample sample = channel == null ? null : get(key(backend, channel));
+            if (status != null && !status.ok() || transfer != null && !transfer.ok()
+                    || sample != null && !sample.ok()) {
+                failed.add(backend);
+            } else if (sample == null) {
+                unknown.add(backend);
+            } else {
+                ready.add(backend);
+                scores.put(backend, sample);
+            }
         }
-        return new String(buf, 0, total, "UTF-8");
+        ready.sort((a, b) -> {
+            Sample x = scores.get(a), y = scores.get(b);
+            return x.beats(y, 0) ? -1 : y.beats(x, 0) ? 1 : 0;
+        });
+        // Apply the 100 ms margin only to the current route, never inside the sort comparator.
+        if (scores.containsKey(last) && !scores.get(ready.get(0)).beats(scores.get(last), 100)) {
+            ready.remove(last);
+            ready.add(0, last);
+        }
+        if (unknown.remove(last)) unknown.add(0, last);
+        ready.addAll(unknown);
+        ready.addAll(failed);
+        ready.add(ProxyBackend.RTE_PROXY16);
+        if (selected.isReYohoho() && ready.remove(selected)) ready.add(0, selected);
+        return ready;
     }
 }

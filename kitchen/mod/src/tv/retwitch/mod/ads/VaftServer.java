@@ -25,14 +25,15 @@ import okhttp3.ResponseBody;
 
 import tv.retwitch.mod.CrashReporter;
 import tv.retwitch.mod.PrivateClipPlayback;
+import tv.retwitch.mod.QualityProxy;
 
 /**
  * Local HLS playlist proxy that runs VAFT on the device, the way Thream does.
  *
  * <p>Twitch's live player (IVS) fetches playlists natively, so there is no
  * single Java parse method to hook. Instead {@link tv.retwitch.mod.UsherHook}
- * points the player at {@code http://127.0.0.1:<port>/<secret>/master/<usher URL>}
- * (or {@code master?u=<encoded>} with the low-latency toggle off):
+ * points the player at {@code http://127.0.0.1:<port>/<secret>/master/<session>/<usher URL>}
+ * (or {@code master?r=<session>&u=<encoded>} with the low-latency toggle off):
  * <ul>
  *   <li>{@code master}: fetches the real usher master playlist and rewrites
  *       every variant URL to {@code media?u=...} on this server (remembering
@@ -43,7 +44,7 @@ import tv.retwitch.mod.PrivateClipPlayback;
  *       ({@link SsaiAdBlock}). Segments themselves still go straight to the
  *       CDN -- only playlists pass through here.</li>
  *   <li>{@code vod}: a sub-only VOD's CDN media playlist, when usher refused
- *       the VOD's master and {@link SubVods} built one ({@link #wrapVod}).</li>
+ *       the VOD's master and {@link SubVods} built one ({@link #wrapMaster}).</li>
  * </ul>
  * Cleartext to {@code 127.0.0.1} is allowed by {@code LocalhostCleartextPatch}.
  *
@@ -68,33 +69,33 @@ public final class VaftServer {
     private static ServerSocket server;
     private static String secret;
 
-    /**
-     * Non-Twitch hosts we may fetch: the stream proxy whose master we wrapped
-     * and the hosts its master points variants at (proxies may serve those too).
-     */
+    /** Some stream proxies serve variants on their own hosts. */
     private static final java.util.Set<String> allowedHosts =
             java.util.Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
-    /** How a wrapped master is served, by its URL up to the query (IVS appends its own parameters). */
+    /** Identical usher paths may belong to a preview, a PiP player or a new theatre. */
     private static final class Route {
-        /** Twitch's usher master, when the master comes from a stream proxy. */
-        final Uri fallback;
-        /** Route the variants through VAFT; false: pass the master on as is. */
-        final boolean vaft;
-        /** A VOD's id: when usher refuses it (sub-only), the master is built from the CDN ({@link SubVods}). */
+        final QualityProxy.Session session = new QualityProxy.Session();
+        final boolean vod, vaft;
         final String subVodId;
-        /** The HTTP proxy the master is fetched through (then {@link #fallback} is the same usher URL, direct), or null. */
-        final java.net.Proxy proxy;
+        final String path;
+        volatile byte[] manifestId;
 
-        Route(Uri fallback, boolean vaft, String subVodId, java.net.Proxy proxy) {
-            this.fallback = fallback;
+        Route(Uri source, boolean vod, boolean subVod, boolean vaft) {
+            this.vod = vod;
             this.vaft = vaft;
-            this.subVodId = subVodId;
-            this.proxy = proxy;
+            this.path = source.getPath();
+            String id = source.getLastPathSegment();
+            this.subVodId = subVod && id != null ? id.replace(".m3u8", "") : null;
         }
     }
 
-    private static final ConcurrentHashMap<String, Route> routes = new ConcurrentHashMap<>();
+    private static final java.util.Map<String, Route> routes = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<String, Route>(32, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Route> entry) {
+                    return size() > MAX_VARIANTS;
+                }
+            });
     /** Ad markers not recognised, logged once each. */
     private static final java.util.Set<String> reportedMarkers =
             java.util.Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
@@ -115,33 +116,40 @@ public final class VaftServer {
     private VaftServer() {
     }
 
-    /**
-     * @param usher    the master to play: Twitch's usher or a stream proxy's
-     * @param fallback Twitch's usher master when {@code usher} is a proxy's, else null
-     * @param proxy    the HTTP proxy to fetch {@code usher} through (with a fallback), else null
-     * @param vaft     filter the ads (else the master is passed on as is, for the fallback alone)
-     * @return the master {@code Uri} routed through the local proxy, or
-     *         {@code usher} unchanged if the server can't be started
-     */
-    public static Uri wrapMaster(Uri usher, Uri fallback, java.net.Proxy proxy, boolean vaft) {
-        return wrap(usher, new Route(fallback, vaft, null, proxy));
+    private static Route route(Uri request) {
+        List<String> path = request.getPathSegments();
+        if (path.size() < 2 || !path.get(0).equals(secret) || !"master".equals(path.get(1))) return null;
+        return routes.get(path.size() > 2 ? path.get(2) : request.getQueryParameter("r"));
     }
 
-    /** A VOD's usher master through the local proxy, served from the CDN if usher refuses it (sub-only). */
-    public static Uri wrapVod(Uri usher, String vodId) {
-        return wrap(usher, new Route(null, false, vodId, null));
-    }
-
-    private static Uri wrap(Uri usher, Route route) {
+    /** IVS getPath() can contain the prefetched master text instead of its URL. Keep only a digest. */
+    private static byte[] manifestId(String text) {
         try {
-            // We built this URL ourselves (Twitch or the selected stream proxy).
-            if (usher.getHost() != null) {
-                allowedHosts.add(usher.getHost());
+            return java.security.MessageDigest.getInstance("SHA-256").digest(text.trim().getBytes(StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException unavailable) {
+            return null;
+        }
+    }
+
+    /** Look up the audible player's exact request, never the last preview to finish. */
+    public static QualityProxy.Session session(String path) {
+        if (path.startsWith("#EXTM3U")) {
+            byte[] id = manifestId(path);
+            if (id != null) synchronized (routes) {
+                for (Route route : routes.values()) {
+                    if (java.util.Arrays.equals(id, route.manifestId)) return route.session;
+                }
             }
-            if (routes.size() > MAX_VARIANTS) {
-                routes.clear();
-            }
-            routes.put(routeKey(usher.toString()), route);
+            return null;
+        }
+        Route route = route(Uri.parse(path));
+        return route != null ? route.session : null;
+    }
+
+    public static Uri wrapMaster(Uri usher, boolean vod, boolean subVod, boolean vaft) {
+        try {
+            String id = Long.toString(masters.incrementAndGet());
+            routes.put(id, new Route(usher, vod, subVod, vaft));
             String base = baseUrl();
             if (tv.retwitch.mod.Toggles.on(tv.retwitch.mod.Toggles.VAFT_LOW_LATENCY)) {
                 // Unencoded, so the URL still contains "://usher.ttvnw.net": IVS
@@ -149,9 +157,9 @@ public final class VaftServer {
                 // low latency with prefetch segments, its own usher parameters
                 // appended to our query (which is usher's). Encoded, IVS falls
                 // back to plain HLS, several seconds behind.
-                return Uri.parse(base + "master/" + usher);
+                return Uri.parse(base + "master/" + id + "/" + usher);
             }
-            return Uri.parse(base + "master?u=" + Uri.encode(usher.toString()));
+            return Uri.parse(base + "master?r=" + id + "&u=" + Uri.encode(usher.toString()));
         } catch (Throwable t) {
             Log.w(TAG, "local server unavailable; playing direct", t);
             CrashReporter.report(TAG, "local server unavailable; playing direct", t);
@@ -268,7 +276,11 @@ public final class VaftServer {
             }
             failedTarget = kind + " " + VaftLog.describe(target);
 
-            Route route = "master".equals(kind) ? routes.get(routeKey(target)) : null;
+            Route route = "master".equals(kind) ? route(request) : null;
+            if (route != null && !route.path.equals(Uri.parse(target).getPath())) {
+                respond(client, 404, "text/plain", "not found", head);
+                return;
+            }
             if ("master".equals(kind) && VaftLog.isOn()) {
                 VaftLog.log("master request " + VaftLog.describe(target) + ": " + masterRequestProfile(target));
             }
@@ -287,6 +299,7 @@ public final class VaftServer {
             String out;
             if ("master".equals(kind)) {
                 out = route != null && !route.vaft ? body : rewriteMaster(body, "media");
+                if (route != null) route.manifestId = manifestId(out);
                 if (VaftLog.isOn()) {
                     VaftLog.log("master " + VaftLog.describe(target) + " (" + (System.currentTimeMillis() - started)
                             + " ms), video heights " + masterVideoHeights(body));
@@ -303,9 +316,9 @@ public final class VaftServer {
             }
             respond(client, 200, "application/vnd.apple.mpegurl", out, head);
         } catch (Throwable t) {
-            Log.w(TAG, "request failed", t);
+            Log.w(TAG, "request failed: " + t.getClass().getSimpleName());
             VaftLog.log((failedTarget != null ? failedTarget : "request") + " failed after "
-                    + (System.currentTimeMillis() - failedSince) + " ms: " + t);
+                    + (System.currentTimeMillis() - failedSince) + " ms: " + t.getClass().getSimpleName());
             if (!(t instanceof IOException)) { // the network (player gone, timeouts, upstream down) isn't a bug: 82% of all reports
                 CrashReporter.report(TAG, "request failed", t);
             }
@@ -347,11 +360,6 @@ public final class VaftServer {
         }
     }
 
-    private static String routeKey(String url) {
-        int query = url.indexOf('?');
-        return query < 0 ? url : url.substring(0, query);
-    }
-
     private static final class Upstream {
         final int code;
         final String body;
@@ -363,13 +371,7 @@ public final class VaftServer {
     }
 
     private static Upstream fetch(String url) throws IOException {
-        return fetch(url, null);
-    }
-
-    private static Upstream fetch(String url, java.net.Proxy proxy) throws IOException {
-        okhttp3.OkHttpClient client = proxy != null
-                ? SsaiSwapEngine.client().newBuilder().proxy(proxy).build() : SsaiSwapEngine.client();
-        Response upstream = client.newCall(new Request.Builder().url(url).build()).execute();
+        Response upstream = SsaiSwapEngine.client().newCall(new Request.Builder().url(url).build()).execute();
         try {
             ResponseBody rb = upstream.body();
             return new Upstream(upstream.code(), rb != null ? rb.string() : "");
@@ -384,55 +386,36 @@ public final class VaftServer {
      */
     private static Upstream fetchMaster(String target, Route route) throws IOException {
         Upstream master = fetchMaster0(target, route);
-        // Not VODs: the anonymous master is the last live channel's.
-        if (master.code != 403 || target.contains("/vod/")
+        if (master.code != 403 || route == null || route.vod
                 || !tv.retwitch.mod.Toggles.on(tv.retwitch.mod.Toggles.BAN_BYPASS)) {
             return master;
         }
-        String anonymous = SsaiSwapEngine.anonymousMaster();
-        Upstream retried = anonymous != null ? fetch(anonymous) : null;
+        Uri anonymous = SsaiSwapEngine.withAnonymousToken(Uri.parse(target));
+        Upstream retried = anonymous != null ? fetch(anonymous.toString()) : null;
         VaftLog.log("master " + VaftLog.describe(target) + ": HTTP 403, anonymous "
                 + (retried != null ? "HTTP " + retried.code : "token unavailable"));
         if (retried == null || retried.code != 200) {
             return master;
         }
-        allowedHosts.add(Uri.parse(anonymous).getHost());
         return retried;
     }
 
-    /** The master from {@code target}, or Twitch's own when the stream proxy fails. */
+    /** Only master failures enter the router. Media polls and CDN segments never affect its history. */
     private static Upstream fetchMaster0(String target, Route route) throws IOException {
-        if (route != null && route.subVodId != null) {
-            Upstream usher = fetch(target);
-            String built = usher.code == 200 ? null : SubVods.master(route.subVodId);
-            if (built == null) {
-                return usher;
+        if (route == null) return fetch(target);
+        String body = route.session.master(target, route.vod,
+                !route.vod && masterRequestProfile(target).contains("player_type=android_pip"));
+        if (body != null) return new Upstream(200, body);
+        if (route.session.failed()) notifyProxyFailed();
+        Upstream usher = fetch(target);
+        if (route.subVodId != null && usher.code != 200) {
+            String built = SubVods.master(route.subVodId);
+            if (built != null) {
+                VaftLog.log("vod " + route.subVodId + ": usher HTTP " + usher.code + ", master from the CDN");
+                return new Upstream(200, rewriteMaster(built, "vod"));
             }
-            VaftLog.log("vod " + route.subVodId + ": usher HTTP " + usher.code + ", master from the CDN");
-            return new Upstream(200, rewriteMaster(built, "vod"));
         }
-        if (route == null || route.fallback == null) {
-            return fetch(target);
-        }
-        long started = System.currentTimeMillis();
-        String failure;
-        try {
-            Upstream proxied = fetch(target, route.proxy);
-            if (proxied.code == 200 && proxied.body.trim().startsWith("#EXTM3U")) {
-                VaftLog.log("master via proxy " + (route.proxy != null ? route.proxy.address() + " " : "")
-                        + VaftLog.describe(target) + " (" + (System.currentTimeMillis() - started) + " ms)");
-                return proxied;
-            }
-            failure = proxied.code == 200 ? "no playlist" : "HTTP " + proxied.code;
-        } catch (IOException e) {
-            failure = e.getClass().getSimpleName();
-        }
-        Log.w(TAG, "stream proxy failed (" + failure + "); playing from Twitch");
-        VaftLog.log("proxy " + (route.proxy != null ? route.proxy.address() + " " : "")
-                + VaftLog.describe(target) + " failed: " + failure + " after "
-                + (System.currentTimeMillis() - started) + " ms; Twitch's master instead");
-        notifyProxyFailed();
-        return fetch(route.fallback.toString());
+        return usher;
     }
 
     private static void notifyProxyFailed() {
@@ -460,6 +443,8 @@ public final class VaftServer {
             return null;
         }
         String target = requestTarget.substring(prefix.length());
+        int slash = target.indexOf('/');
+        if (slash > 0 && target.substring(0, slash).matches("[0-9]+")) target = target.substring(slash + 1);
         // In case a client collapses the "//" inside our path.
         return target.startsWith("https:/") && !target.startsWith("https://")
                 ? "https://" + target.substring("https:/".length()) : target;

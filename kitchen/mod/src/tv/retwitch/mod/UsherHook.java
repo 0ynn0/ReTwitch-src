@@ -84,7 +84,7 @@ public final class UsherHook {
      * (rather than auto-detecting) because the two are injected into two
      * different, independently-fingerprinted methods, and because the VOD
      * vs. live distinction changes the proxy request shape -- see
-     * {@link ProxyBackend#buildUri} / {@link ProxyBackend#supportsVod()}.
+     * {@link ProxyBackend#masterUrl} / {@link ProxyBackend#supportsVod()}.
      */
     public static Uri forceVodSourceQuality(Uri uri) {
         return apply(uri, true);
@@ -96,38 +96,22 @@ public final class UsherHook {
     }
 
     private static Uri apply(Uri uri, boolean isVod) {
-        if (uri == null) {
-            return null;
+        try {
+            if (uri == null) return null;
+            Uri source = UriUtils.withAllowSourceTrue(uri);
+            ProxyBackend selected = ProxySettings.getSelected();
+            boolean proxy = isVod ? selected.supportsVod() : selected.isActive();
+            boolean vaft = !isVod && AdSettings.isBlockSsaiAdsEnabled();
+            boolean anonymousRetry = !isVod && Toggles.on(Toggles.BAN_BYPASS);
+            boolean subVod = isVod && Toggles.on(Toggles.SUB_VODS);
+            if (vaft || anonymousRetry) SsaiSwapEngine.rememberLiveUsher(source);
+            if (!proxy && !vaft && !anonymousRetry && !subVod) return source;
+            // Keep the original Twitch path and the IVS query. Pick a server on the HTTP worker.
+            return VaftServer.wrapMaster(source, isVod, subVod, vaft);
+        } catch (Throwable t) {
+            android.util.Log.w("RTUsher", "master setup failed", t);
+            CrashReporter.report("RTUsher", "master setup failed", t);
+            return uri;
         }
-
-        Uri source = UriUtils.withAllowSourceTrue(uri);
-        Uri proxied = ProxySettings.maybeGetProxyUri(uri, isVod);
-        Uri target = proxied != null ? proxied : source;
-        boolean vaft = !isVod && AdSettings.isBlockSsaiAdsEnabled();
-        android.util.Log.i("RTUsher", (isVod ? "vod via " : "live via ") + target.getHost() + (vaft ? " + VAFT" : ""));
-        // A stream proxy's master goes through the local server even without
-        // VAFT: if the proxy fails or refuses (a channel blocked in its region),
-        // Twitch's own master is played instead.
-        Uri fallback = proxied != null ? source : null;
-        java.net.Proxy via = fallback != null ? ProxySettings.getSelected().httpProxy() : null;
-        if (isVod && Toggles.on(Toggles.SUB_VODS)) {
-            // usher/vod/<id>.m3u8; refused (sub-only) -> master from the VOD CDN.
-            String id = uri.getLastPathSegment();
-            return VaftServer.wrapVod(target, id != null ? id.replace(".m3u8", "") : null);
-        }
-        if (vaft) {
-            // VAFT on top of whatever serves the stream (Twitch or a stream
-            // proxy -- proxies can carry ads too): remember the real Twitch
-            // request (backups reuse its exact query) and route the playlists
-            // through the local ad-filtering proxy. Both calls swallow errors.
-            SsaiSwapEngine.rememberLiveUsher(source);
-            return VaftServer.wrapMaster(target, fallback, via, true);
-        }
-        if (!isVod && Toggles.on(Toggles.BAN_BYPASS)) {
-            // Through the local server so a refused master (channel ban on viewing) is retried anonymously.
-            SsaiSwapEngine.rememberLiveUsher(source);
-            return VaftServer.wrapMaster(target, fallback, via, false);
-        }
-        return fallback != null ? VaftServer.wrapMaster(target, fallback, via, false) : target;
     }
 }

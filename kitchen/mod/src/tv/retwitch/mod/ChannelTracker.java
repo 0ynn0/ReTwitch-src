@@ -152,6 +152,11 @@ public final class ChannelTracker {
         return mode != null && mode.startsWith("MINIMIZED");
     }
 
+    /** Opening settings can leave a different chat under the mini-player. */
+    static String theatreLogin() {
+        return loginOf(playerMinimized() && theatreChannelId != null ? theatreChannelId : currentChannelId);
+    }
+
     static String playerMode() {
         return playerMode;
     }

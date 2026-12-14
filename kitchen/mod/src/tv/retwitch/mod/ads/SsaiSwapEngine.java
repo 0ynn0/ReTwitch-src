@@ -364,38 +364,16 @@ public final class SsaiSwapEngine {
                 : root.optJSONObject("streamPlaybackAccessToken");
     }
 
-    /** The current channel's usher master with an anonymous web token, or null. Network: not on the main thread. */
-    static String anonymousMaster() {
-        String login = channelLogin;
-        if (login == null || usherQuery == null) {
-            return null;
-        }
+    /** Use this request's channel for a guest retry, a recording or a TTV LOL PRO probe. */
+    public static Uri withAnonymousToken(Uri source) {
         try {
-            JSONObject token = getAccessToken(login, "site");
-            if (token == null || token.optString("value").isEmpty()) {
-                return null;
-            }
-            return buildUsherUrl(login, token.optString("value"), token.optString("signature"));
+            String name = source.getLastPathSegment();
+            if (name == null || !name.endsWith(".m3u8")) return null;
+            JSONObject token = getAccessToken(name.substring(0, name.length() - 5), "site");
+            if (token == null || token.optString("value").isEmpty() || token.optString("signature").isEmpty()) return null;
+            return withToken(source, token.optString("value"), token.optString("signature"));
         } catch (Exception e) {
-            Log.w(TAG, "anonymous token failed", e);
-            return null;
-        }
-    }
-
-    /**
-     * {@code usher} (a live master without a token) with an anonymous web token for its channel, or null.
-     * For the proxy health check: usher refuses a request without one. Network: not on the main thread.
-     */
-    public static Uri withAnonymousToken(Uri usher) {
-        try {
-            JSONObject token = getAccessToken(usher.getLastPathSegment().replace(".m3u8", ""), "site");
-            if (token == null || token.optString("value").isEmpty()) {
-                return null;
-            }
-            return usher.buildUpon().appendQueryParameter("token", token.optString("value"))
-                    .appendQueryParameter("sig", token.optString("signature")).build();
-        } catch (Exception e) {
-            Log.w(TAG, "anonymous token failed", e);
+            Log.w(TAG, "anonymous token failed: " + e.getClass().getSimpleName());
             return null;
         }
     }
@@ -404,6 +382,10 @@ public final class SsaiSwapEngine {
     private static String buildUsherUrl(String login, String token, String signature) {
         Uri base = Uri.parse("https://usher.ttvnw.net/api/channel/hls/" + login + ".m3u8"
                 + (usherQuery != null && !usherQuery.isEmpty() ? "?" + usherQuery : ""));
+        return withToken(base, token, signature).toString();
+    }
+
+    private static Uri withToken(Uri base, String token, String signature) {
         Uri.Builder b = base.buildUpon().clearQuery();
         for (String name : base.getQueryParameterNames()) {
             // Not the primary's play_session_id either (sabopura drops it too): a backup is a session of its own.
@@ -413,7 +395,7 @@ public final class SsaiSwapEngine {
         }
         b.appendQueryParameter("token", token);
         b.appendQueryParameter("sig", signature);
-        return b.build().toString();
+        return b.build();
     }
 
     /**

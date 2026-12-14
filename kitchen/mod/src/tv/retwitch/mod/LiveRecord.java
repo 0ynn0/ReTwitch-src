@@ -449,15 +449,14 @@ final class LiveRecord {
         if (signed == null) {
             return null;
         }
-        Uri proxied = ProxySettings.maybeGetProxyUri(signed, false);
-        for (Uri uri : proxied != null ? new Uri[]{proxied, signed} : new Uri[]{signed}) {
-            try {
-                return VodDownload.variants(uri.toString(), VodDownload.fetch(VodDownload.HTTP, uri.toString()));
-            } catch (IOException e) {
-                Log.w(TAG, "live master failed: " + e.getMessage());
-            }
+        String url = signed.toString();
+        try {
+            String master = new QualityProxy.Session().master(url, false, false);
+            return VodDownload.variants(url, master != null ? master : VodDownload.fetch(VodDownload.HTTP, url));
+        } catch (IOException e) {
+            Log.w(TAG, "live master failed: " + e.getClass().getSimpleName());
+            return null;
         }
-        return null;
     }
 
     /**
