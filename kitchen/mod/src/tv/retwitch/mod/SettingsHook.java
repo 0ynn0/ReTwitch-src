@@ -215,7 +215,7 @@ public final class SettingsHook {
                 t("Иконка, цвета, вид страницы канала", "App icon, colours and channel layout"), SettingsHook::appearancePage);
         s.tile("ic_broadcast", 0xFF3B82C4).nav(t("Сеть и доступ", "Network and access"),
                 ProxySettings.getSelected() == ProxyBackend.DISABLED ? t("Прокси, вход без аккаунта", "Proxy, no-account access")
-                        : t("Прокси: ", "Proxy: ") + ProxySettings.getSelected().label(), SettingsHook::networkPage);
+                        : Strings.playlistProxyLabel(ProxySettings.getSelected().label()), SettingsHook::networkPage);
         s.tile("ic_settings", 0xFF6B6B76).nav(t("Конфиденциальность", "Privacy"),
                 t("Приватный просмотр, история поиска, трекеры", "Private viewing, search history and trackers"), SettingsHook::privacyPage);
         s.markNew("0.5.14-beta").tile("language", 0xFF0E9F9A).nav(t("Язык и перевод", "Language and translation"),
@@ -275,9 +275,9 @@ public final class SettingsHook {
         final Context c = s.context;
         s.look(SettingsPreview.PLAYER, SettingsPreview.P_AD)
                 .note(t("Во время рекламы мод подключает чистый запасной поток (иногда в 360p) или вырезает рекламные куски. "
-                                + "Работает на телефоне (VAFT), внешний сервер не нужен; с прокси трансляций тоже.",
+                                + "VAFT работает на телефоне и совместим с прокси плейлиста.",
                         "During a break the mod switches to a clean backup stream (sometimes 360p) or cuts the ad segments. "
-                                + "It runs on the phone (VAFT), no external server needed; with a stream proxy too."))
+                                + "VAFT runs on your phone and works with the playlist proxy."))
                 .toggle(t("Блокировать рекламу в трансляциях", "Block ads in streams"), t("Вшитая в поток реклама", "Ads stitched into the stream"),
                         AdSettings.isBlockSsaiAdsEnabled(), true, on -> AdSettings.setBlockSsaiAdsEnabled(c, on));
         s.compare(t("Приложение само запускает видео- и аудиоролики", "The app starts video and audio ads by itself"),
@@ -1073,20 +1073,21 @@ public final class SettingsHook {
         s.section(t("Прокси", "Proxy"));
         ProxyBackend selected = ProxySettings.getSelected();
         s.markNew("0.5.60-beta")
-                .compare(t("Twitch отдаёт список качеств напрямую.", "Twitch supplies the available qualities directly."),
-                        t("Мод сравнивает серверы и выбирает лучшее доступное качество.", "ReTwitch compares servers for the best available quality."))
-                .note(t("Выбор действует со следующего открытия видео. Через прокси идёт только список качеств. Разрешение в плеере можно менять отдельно.",
-                        "Applies the next time you open a video. Only the list of qualities goes through the proxy. You can still select a resolution in the player."))
-                .toggle(t("Прокси трансляций", "Stream proxy"),
-                        t("При включении сервер выбирается автоматически.", "When enabled, the server is selected automatically."),
+                .compare(t("Мод запрашивает список доступных разрешений напрямую у Twitch.", "ReTwitch requests the available resolutions directly from Twitch."),
+                        t("Мод запрашивает список доступных разрешений через прокси.", "ReTwitch requests the available resolutions through a proxy."))
+                .note(t("В режиме «Авто» мод сравнивает качество на разных серверах. Настройка действует со следующего открытия видео. Разрешение можно выбрать в плеере.",
+                        "Auto compares video quality across servers. This setting takes effect the next time you open a video. You can still choose the resolution in the player."))
+                .toggle(t("Прокси плейлиста", "Playlist proxy"),
+                        t("Помогает разблокировать исходное качество. Видео загружается напрямую с Twitch.",
+                                "Helps unlock source quality. Video loads directly from Twitch."),
                         selected.isActive(), false, on -> {
                             ProxySettings.setSelected(c, on ? ProxyBackend.AUTO : ProxyBackend.DISABLED);
                             s.refreshIfVisible();
                         });
         s.action(t("Выбор сервера", "Choose server"), selected.label(), () -> showProxyDialog(s));
         s.toggle(Toggles.CHAT_PROXY);
-        s.hint(t("Прокси нужен, когда Twitch медленный или недоступен. Рекламу убирает не он, а блокировка из раздела «Реклама».",
-                "A proxy helps when Twitch is slow or unreachable. It doesn't remove ads: the Ads section does."));
+        s.hint(t("Прокси чата работает отдельно. Блокировку рекламы можно включить в разделе «Реклама».",
+                "The chat proxy works independently. You can enable ad blocking in the Ads section."));
         s.section(t("Доступ", "Access"));
         s.toggle(Toggles.WATCH_LOGGED_OUT);
         s.toggle(Toggles.BAN_BYPASS);
@@ -1491,7 +1492,7 @@ public final class SettingsHook {
     private static void showRestartNoticeDialog(Context context, ProxyBackend chosen) {
         showRestartNoticeDialog(
                 context,
-                Strings.proxyRestartTitle(chosen.label()),
+                Strings.playlistProxyLabel(chosen.label()),
                 Strings.proxyRestartMessage());
     }
 

@@ -682,7 +682,7 @@ public final class Strings {
     // ------------------------------------------------------------------
 
     public static String proxyFailedToast() {
-        return pick("Прокси не ответил - поток напрямую с Twitch", "Proxy failed -- playing straight from Twitch");
+        return pick("Прокси не ответил. Запрашиваем плейлист напрямую у Twitch.", "Proxy unavailable. Requesting the playlist directly from Twitch.");
     }
 
     public static String proxyGroupReYohoho() {
@@ -735,8 +735,8 @@ public final class Strings {
     // Restart notice
     // ------------------------------------------------------------------
 
-    public static String proxyRestartTitle(String backendLabel) {
-        return pick("Прокси: ", "Proxy: ") + backendLabel;
+    public static String playlistProxyLabel(String backendLabel) {
+        return pickf("Прокси плейлиста · %s", "Playlist proxy · %s", backendLabel);
     }
 
     public static String proxyRestartMessage() {

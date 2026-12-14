@@ -13,6 +13,19 @@ import android.text.TextUtils;
 public final class Changelog {
 
     private static final String[][] ENTRIES = {
+            {"0.5.62-beta",
+                    "В разделе «Сеть и доступ» и в быстрой настройке прокси теперь называется «Прокси плейлиста». Он помогает разблокировать исходное качество. Через прокси загружается список доступных разрешений, а само видео идёт напрямую с Twitch\n"
+                            + "Режим «Авто» сравнивает доступные разрешения, частоту кадров и время ответа серверов для открытого канала\n"
+                            + "В списке 17 серверов ReYohoho. Если выбранный сервер не отвечает или передача данных обрывается, мод пробует резервный. Ручной выбор сервера и качества видео сохраняется\n"
+                            + "В списке видно, какой сервер отдал плейлист. Кнопка «Обновить все» проверяет серверы и показывает страну, качество, время ответа или причину сбоя\n"
+                            + "При выключенном прокси список открывается без сетевых запросов, а ручная проверка проходит без авторизации Twitch\n"
+                            + "Поддерживаются прокси с относительными ссылками в плейлисте",
+                    "The setting is now called Playlist proxy in Network and access and Quick setup. It helps unlock source quality. The proxy supplies the list of available resolutions, and the video loads directly from Twitch\n"
+                            + "Auto compares available resolutions, frame rates and server response times for the current channel\n"
+                            + "ReYohoho offers 17 servers. If your server stops responding or a transfer stalls, ReTwitch tries a backup and keeps your manual server and video quality choices\n"
+                            + "The server list shows which server supplied the current playlist. Refresh all checks each server and shows its country, video quality, response time or the reason it failed\n"
+                            + "With the proxy off, opening the list sends no network requests and manual checks run without Twitch account credentials\n"
+                            + "ReTwitch supports proxies that use relative links in playlists"},
             {"0.5.61-beta",
                     "В разделе «Сеть и доступ» появился режим «Авто» для прокси трансляций. Он сравнивает доступные разрешения, частоту кадров и время ответа серверов для открытого канала\n"
                             + "Список серверов ReYohoho расширен до 17. Если выбранный сервер не отвечает или передача данных обрывается, мод пробует резервный. Ручной выбор сервера и качества видео сохраняется\n"

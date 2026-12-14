@@ -202,11 +202,11 @@ Connection failed,Обрыв соединения,Error de conexión,ProxyScan.j
 This channel uses Twitch directly,Этот канал доступен напрямую через Twitch,Este canal se reproduce directamente desde Twitch,QualityProxy.java:98
 Playlist via %s,Плейлист через %s,Lista de reproducción a través de %s,QualityProxy.java:102
 %s unavailable. Playlist via %s,%s недоступен. Плейлист через %s,%s no disponible. Lista de reproducción a través de %s,QualityProxy.java:105
-"If Twitch limits quality, Auto compares servers for the current channel. Any server you selected manually stays selected.","Если Twitch ограничивает качество, «Авто» сравнит серверы для открытого канала. Выбранный вручную сервер сохранится.","Si Twitch limita la calidad, el modo automático compara servidores para el canal actual. Se mantiene el servidor que hayas seleccionado manualmente.",QuickSetup.java:183
-Twitch supplies the available qualities directly.,Twitch отдаёт список качеств напрямую.,Twitch proporciona directamente la lista de calidades disponibles.,SettingsHook.java:1076
-ReTwitch compares servers for the best available quality.,Мод сравнивает серверы и выбирает лучшее доступное качество.,ReTwitch compara los servidores y elige la mejor calidad disponible.,SettingsHook.java:1077
-Applies the next time you open a video. Only the list of qualities goes through the proxy. You can still select a resolution in the player.,Выбор действует со следующего открытия видео. Через прокси идёт только список качеств. Разрешение в плеере можно менять отдельно.,Se aplica al abrir el siguiente vídeo. Solo la lista de calidades pasa por el proxy. Puedes seguir eligiendo la resolución en el reproductor.,SettingsHook.java:1078
-"When enabled, the server is selected automatically.",При включении сервер выбирается автоматически.,"Al activarlo, el servidor se selecciona automáticamente.",SettingsHook.java:1081
+ReTwitch uses the proxy only to request the available resolutions. Video loads directly from Twitch. Any server you selected manually stays selected.,Через прокси мод запрашивает только список доступных разрешений. Видео загружается напрямую с Twitch. Выбранный вручную сервер сохранится.,ReTwitch usa el proxy solo para solicitar las resoluciones disponibles. El vídeo se carga directamente desde Twitch. Se mantiene el servidor que hayas seleccionado manualmente.,QuickSetup.java:183
+ReTwitch requests the available resolutions directly from Twitch.,Мод запрашивает список доступных разрешений напрямую у Twitch.,ReTwitch solicita las resoluciones disponibles directamente a Twitch.,SettingsHook.java:1076
+ReTwitch requests the available resolutions through a proxy.,Мод запрашивает список доступных разрешений через прокси.,ReTwitch solicita las resoluciones disponibles a través de un proxy.,SettingsHook.java:1077
+Auto compares video quality across servers. This setting takes effect the next time you open a video. You can still choose the resolution in the player.,В режиме «Авто» мод сравнивает качество на разных серверах. Настройка действует со следующего открытия видео. Разрешение можно выбрать в плеере.,El modo automático compara la calidad del vídeo en varios servidores. Este ajuste se aplica al abrir el siguiente vídeo. Puedes seguir eligiendo la resolución en el reproductor.,SettingsHook.java:1078
+Helps unlock source quality. Video loads directly from Twitch.,Помогает разблокировать исходное качество. Видео загружается напрямую с Twitch.,Ayuda a desbloquear la calidad original. El vídeo se carga directamente desde Twitch.,SettingsHook.java:1081
 Choose server,Выбор сервера,Elegir servidor,SettingsHook.java:1086
 Third-party servers,Сторонние,Servidores de terceros,Strings.java:694
 What should the player hide?,Что скрыть в плеере?,¿Qué quieres ocultar en el reproductor?,QuickSetup.java:122
@@ -228,8 +228,8 @@ A handier chat,Удобный чат,Un chat más cómodo,QuickSetup.java:160
 Player,Плеер,Reproductor,QuickSetup.java:169 Strings.java:780
 "Highest quality on Wi-Fi right away, brightness and volume by swiping the edges in full screen, swipe to full screen, a frozen stream restarts itself","Сразу максимальное качество по Wi-Fi, яркость и громкость свайпом по краям в полном экране, свайп в полный экран, перезапуск зависшего стрима","Máxima calidad en Wi-Fi desde el inicio, brillo y volumen deslizando por los bordes en pantalla completa, deslizar para pantalla completa, un stream congelado se reinicia solo",QuickSetup.java:170
 Highest quality on Wi-Fi,Максимальное качество по Wi-Fi,Máxima calidad en Wi-Fi,QuickSetup.java:175
-Stream proxy,Прокси трансляций,Proxy de stream,QuickSetup.java:185 SettingsHook.java:1076
-ReYohoho proxy,Прокси ReYohoho,Proxy de ReYohoho,QuickSetup.java:191
+Playlist proxy,Прокси плейлиста,Proxy de la lista de reproducción,QuickSetup.java:182 SettingsHook.java:1080
+Unlock source quality,Разблокировать исходное качество,Desbloquear la calidad original,QuickSetup.java:186
 "Choose Following at startup, a compact Live feed or more information about channels.","Выберите стартовую вкладку «Отслеживаемое», компактную ленту или дополнительные сведения о каналах.","Elige si abrir «Siguiendo» al iniciar, usar la lista compacta en «En directo» o ver más información sobre los canales.",QuickSetup.java:194
 Open Following,Открывать «Отслеживаемое»,Abrir Siguiendo,QuickSetup.java:197
 Downloads and recording,Скачивание и запись,Descargas y grabación,QuickSetup.java:201
@@ -425,7 +425,7 @@ App appearance,Оформление приложения,Apariencia de la aplica
 "App icon, colours and channel layout","Иконка, цвета, вид страницы канала","Icono, colores y diseño de la página del canal",SettingsHook.java:217
 Network and access,Сеть и доступ,Red y acceso,SettingsHook.java:218
 "Proxy, no-account access","Прокси, вход без аккаунта",Proxy y acceso sin cuenta,SettingsHook.java:219
-Proxy: ,Прокси: ,Proxy: ,SettingsHook.java:220 Strings.java:755
+Playlist proxy · %s,Прокси плейлиста · %s,Proxy de la lista de reproducción · %s,Strings.java:739
 Privacy,Конфиденциальность,Privacidad,SettingsHook.java:221
 "Private viewing, search history and trackers","Приватный просмотр, история поиска, трекеры","Visualización privada, historial de búsqueda y rastreadores",SettingsHook.java:222
 Language and translation,Язык и перевод,Idioma y traducción,SettingsHook.java:223
@@ -436,7 +436,7 @@ Blocked,Блокируется,Bloqueado,SettingsHook.java:259
 Partly blocked,Блокируется частично,Parcialmente bloqueado,SettingsHook.java:259
 Blocking is off,Блокировка выключена,El bloqueo está desactivado,SettingsHook.java:260
 "Nick paint, badge and more","Раскраска ника, значок и другое","Color del nombre público, emblema y más",SettingsHook.java:266
-"During a break the mod switches to a clean backup stream (sometimes 360p) or cuts the ad segments. It runs on the phone (VAFT), no external server needed; with a stream proxy too.","Во время рекламы мод подключает чистый запасной поток (иногда в 360p) или вырезает рекламные куски. Работает на телефоне (VAFT), внешний сервер не нужен; с прокси трансляций тоже.","Durante las pausas, el mod cambia a un stream de respaldo sin anuncios (a veces en 360p) o elimina los segmentos publicitarios. Funciona en el teléfono (VAFT), sin necesidad de un servidor externo; también funciona con un proxy de stream.",SettingsHook.java:279
+During a break the mod switches to a clean backup stream (sometimes 360p) or cuts the ad segments. VAFT runs on your phone and works with the playlist proxy.,Во время рекламы мод подключает чистый запасной поток (иногда в 360p) или вырезает рекламные куски. VAFT работает на телефоне и совместим с прокси плейлиста.,"Durante los anuncios, el mod cambia a un stream de respaldo sin anuncios (a veces a 360p) o corta los segmentos publicitarios. VAFT funciona en el teléfono y es compatible con el proxy de la lista de reproducción.",SettingsHook.java:277
 Ads stitched into the stream,Вшитая в поток реклама,Anuncios insertados en el stream,SettingsHook.java:283
 The app starts video and audio ads by itself,Приложение само запускает видео- и аудиоролики,La aplicación reproduce anuncios de vídeo y audio automáticamente,SettingsHook.java:285
 These ads don't start,Эти ролики не запускаются,Estos anuncios no se reproducen,SettingsHook.java:286
@@ -649,7 +649,7 @@ Medium,Средние,Medianas,SettingsHook.java:1058
 Large,Крупные,Grande,SettingsHook.java:1058 Strings.java:1085
 Stream previews,Превью стримов,Vistas previas de streams,SettingsHook.java:1066
 Proxy,Прокси,Proxy,SettingsHook.java:1075
-A proxy helps when Twitch is slow or unreachable. It doesn't remove ads: the Ads section does.,"Прокси нужен, когда Twitch медленный или недоступен. Рекламу убирает не он, а блокировка из раздела «Реклама».",Un proxy ayuda cuando Twitch funciona lento o no está disponible. No elimina los anuncios: para eso está la sección Anuncios.,SettingsHook.java:1078
+The chat proxy works independently. You can enable ad blocking in the Ads section.,Прокси чата работает отдельно. Блокировку рекламы можно включить в разделе «Реклама».,El proxy del chat funciona por separado. Puedes activar el bloqueo de anuncios en la sección Anuncios.,SettingsHook.java:1089
 Access,Доступ,Acceso,SettingsHook.java:1080
 Search history,История поиска,Historial de búsqueda,SettingsHook.java:1088
 "A file with all settings, favorites included","Файл со всеми настройками, включая избранное","Un archivo con todos los ajustes, incluidos los favoritos",SettingsHook.java:1101
@@ -901,7 +901,7 @@ Just refresh,Только обновить,Solo actualizar,Strings.java:661
 "Refreshing 7TV, BTTV and FFZ emotes...","Обновляю эмоуты 7TV, BTTV и FFZ...","Actualizando los emotes de 7TV, BTTV y FFZ...",Strings.java:665
 Reset emote cache,Сбросить кэш эмоутов,Restablecer caché de emotes,Strings.java:669
 "An emote was added or removed but here it's the old one? ""Just refresh"" fetches the 7TV, BTTV and FFZ sets again. ""Reset"" also downloads every image again.","Эмоут добавили или удалили, а здесь он старый? «Только обновить» заново запросит наборы 7TV, BTTV и FFZ. «Сбросить» ещё и перекачает все картинки.","¿Se ha añadido o eliminado un emote, pero aquí sigue apareciendo el antiguo? «Solo actualizar» vuelve a obtener los conjuntos de 7TV, BTTV y FFZ. «Restablecer» además vuelve a descargar todas las imágenes.",Strings.java:674
-Proxy failed -- playing straight from Twitch,Прокси не ответил - поток напрямую с Twitch,El proxy ha fallado; se reproducirá directamente desde Twitch,Strings.java:689
+Proxy unavailable. Requesting the playlist directly from Twitch.,Прокси не ответил. Запрашиваем плейлист напрямую у Twitch.,El proxy no responde. Se solicita la lista de reproducción directamente a Twitch.,Strings.java:685
 Other,Другое,Otro,Strings.java:702
  - checking..., - проверка..., - comprobando...,Strings.java:706
 Drops don't count,Drops не засчитываются,Los Drops no cuentan,Strings.java:718

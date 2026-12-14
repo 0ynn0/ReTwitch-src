@@ -179,11 +179,11 @@ final class QuickSetup {
                         }, 0, 0, false, true),
                 toggle(Toggles.PLAYER_GESTURES), toggle(Toggles.PLAYER_SWIPE_FULLSCREEN), toggle(Toggles.AUTO_RELOAD),
                 toggle(Toggles.NO_AUTOPLAY), optional(Toggles.BATTERY_LABEL), optional(Toggles.PIP_REPLAY)));
-        steps.add(new Step(t("Прокси трансляций", "Stream proxy"),
-                t("Если Twitch ограничивает качество, «Авто» сравнит серверы для открытого канала. Выбранный вручную сервер сохранится.",
-                        "If Twitch limits quality, Auto compares servers for the current channel. Any server you selected manually stays selected."),
+        steps.add(new Step(t("Прокси плейлиста", "Playlist proxy"),
+                t("Через прокси мод запрашивает только список доступных разрешений. Видео загружается напрямую с Twitch. Выбранный вручную сервер сохранится.",
+                        "ReTwitch uses the proxy only to request the available resolutions. Video loads directly from Twitch. Any server you selected manually stays selected."),
                 0,
-                new Item(t("Прокси ReYohoho", "ReYohoho proxy"), () -> ProxySettings.getSelected().isActive(),
+                new Item(t("Разблокировать исходное качество", "Unlock source quality"), () -> ProxySettings.getSelected().isActive(),
                         (c, on) -> ProxySettings.setSelected(c, on ? ProxyBackend.AUTO : ProxyBackend.DISABLED),
                         0, 0, false, Strings.isRussian())));
         steps.add(new Step(t("Главная", "Home"),
