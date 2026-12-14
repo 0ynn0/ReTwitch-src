@@ -6,6 +6,34 @@ import tv.retwitch.mod.DeletedMessagesHook;
 public final class ChatLineSelfCheck {
 
     public static void main(String[] args) {
+        MentionHighlighter.Names names = new MentionHighlighter.Names("Test_42", "Тестер", "123");
+        assert names.matchesToken("TEST_42") && names.matchesToken("тестер");
+        assert names.inBody("test_42", "456");
+        assert names.inBody("Привет, ТЕСТЕР!", "456");
+        assert names.inBody("(@test_42)", null);
+        assert names.inBody("x_test_42 test_42?", "456");
+        assert !names.inBody("test_42", "123");
+        assert !names.inBody("test_421 test_42_more onetest_42", "456");
+        assert !names.inBody("супертестер тестеры", "456");
+        assert !names.inBody("mail@test_42.com test_42@example.test https://twitch.tv/test_42", null);
+        assert !new MentionHighlighter.Names("", "", "").inBody("hi", null);
+
+        MentionHighlighter.AlertGate alerts = new MentionHighlighter.AlertGate();
+        assert !alerts.accept("backlog", 10_000, 2999);
+        assert !alerts.accept("backlog", 12_000, 4999); // Same row rebuilt after joining.
+        assert alerts.accept("first", 12_000, 3000);
+        assert !alerts.accept("burst", 12_699, 3699);
+        assert alerts.accept("second", 12_700, 3700);
+        assert !alerts.accept("second", 13_400, 4400); // Reply and mention on the same message.
+        assert alerts.accept("Aa", 13_400, 4400);
+        assert alerts.accept("BB", 14_100, 5100); // Same String.hashCode(), different ids.
+        assert alerts.accept(null, 14_800, 5800);
+        assert alerts.accept("", 15_500, 6500);
+        for (int i = 0; i < 128; i++) assert alerts.accept("id" + i, 16_200 + 700L * i, 7200);
+        assert !alerts.accept("id0", 120_000, 10_000);
+        assert alerts.accept("id128", 120_000, 10_000);
+        assert alerts.accept("id0", 120_701, 10_701);
+
         MentionHighlighter.Terms terms = new MentionHighlighter.Terms(" Kappa , @SomeOne,, привет ");
         assert terms.inBody("lol kappa!");
         assert terms.inBody("ПРИВЕТ всем");

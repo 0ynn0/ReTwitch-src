@@ -19,43 +19,17 @@ import java.util.regex.Pattern;
 import tv.retwitch.mod.CrashReporter;
 import tv.retwitch.mod.ChatSettings;
 import tv.retwitch.mod.Toggles;
+import tv.retwitch.mod.TwitchAuth;
 
 /**
- * Adds chat cosmetics -- ReYohoho (RTE) and other clients' badges
- * ({@link ThirdPartyBadges}), RTE nickname paints ({@link #paintName}) -- to Twitch's own chat rows. The Android
- * counterpart of the browser extension's {@code reyohoho_badges} +
- * {@code seventv/cosmetics} modules.
- *
- * <h3>Native badge injection</h3>
- * Rather than draw our own {@code ImageSpan} on top of the rendered row, we do
- * exactly what PurpleTV's {@code injectBadges} does: hand Twitch an extra
- * badge model so its own chat pipeline downloads and lays out the badge, at the
- * native badge size, with Twitch's own image loader. Twitch's chat span builder
- * (obfuscated {@code xt5.b} / {@code createChatMessageSpanGroup}) receives the
- * message's badge list and, for each entry, reads a badge-image URL off it and
- * builds a native badge span (see {@code EmoteChatPatch}). We inject at that
- * method's entry: {@link #injectBadges} gets the badge list + sender model,
- * and, if the sender has an RTE badge, returns a copy of the list with our
- * badge model appended.
- *
- * <p>The badge model class is obfuscated and version-specific, so we never name
- * it: we learn it at runtime from whatever badges Twitch already put in the
- * list (sub/mod/etc.) and reuse its {@code (String name, String badgeUrl)}
- * constructor. Until a message with at least one native badge is seen, RTE
- * badges for users with no native badges can't be built yet; that resolves
- * within seconds on any active channel.
- *
- * <p>Deliberately plain-SDK + reflection only (no Twitch-internal classes):
- * {@link #injectBadges} runs inside Twitch's own chat build with no try/catch on
- * the smali side, so it swallows all throwables and fails soft (the row just
- * renders without our badge).
+ * Adds other clients' badge models to Twitch's list. RTE uses its own {@link RteBadgeSpan}
+ * in the same group's badge text so animation and late arrivals don't depend on Twitch's
+ * image loader or on first seeing someone with a native badge.
+ * The sender id is shared with the emote and name hooks until {@link #paintName} runs.
  */
 public final class ChatCosmetics {
 
     private static final String TAG = "RTECosmetics";
-
-    /** Twitch numeric user ids are all-digits strings. */
-    private static final Pattern DIGITS = Pattern.compile("\\d+");
 
     /** Cosmetic {@code name} field on our injected badge model (Twitch renders from the URL). */
     private static final String BADGE_NAME = "reyohoho";
@@ -94,17 +68,7 @@ public final class ChatCosmetics {
 
             learnBadgeClass(badges);
 
-            List<String> urls = new ArrayList<>(ThirdPartyBadges.urlsForSafe(userId));
-            if (ChatSettings.isRteBadgesEnabled()) {
-                String rteUrl = RteBadgeStore.getBadgeUrl(userId);
-                if (rteUrl != null) {
-                    urls.add(0, rteUrl);
-                }
-                String staffUrl = RteBadgeStore.getStaffBadgeUrl(userId);
-                if (staffUrl != null) {
-                    urls.add(0, staffUrl);
-                }
-            }
+            List<String> urls = ThirdPartyBadges.urlsForSafe(userId);
             if (urls.isEmpty()) {
                 return badges;
             }
@@ -181,6 +145,18 @@ public final class ChatCosmetics {
     /** The sender id of the span group being built on this thread (its body is built inside it), or null. */
     static String buildingSender() {
         return PAINT_USER.get();
+    }
+
+    /** Group constructor, p2 (badges), immediately before paintName consumes this sender. */
+    public static CharSequence appendRteBadges(CharSequence badges) {
+        try {
+            String id = PAINT_USER.get();
+            if (id != null && ChatSettings.isRteBadgesEnabled()) return RteBadgeSpan.append(badges, id);
+        } catch (Throwable t) {
+            Log.w(TAG, "RTE badge span failed", t);
+            CrashReporter.report(TAG, "RTE badge span failed", t);
+        }
+        return badges;
     }
 
     /**
@@ -280,7 +256,7 @@ public final class ChatCosmetics {
             }
             if (raw != null) {
                 String value = raw.toString().trim();
-                if (!value.isEmpty() && DIGITS.matcher(value).matches()) {
+                if (TwitchAuth.isDigits(value)) {
                     return value;
                 }
             }

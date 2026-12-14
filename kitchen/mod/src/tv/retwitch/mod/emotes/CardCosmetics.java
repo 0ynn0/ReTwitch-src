@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.ScrollView;
 
+import java.lang.ref.WeakReference;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Set;
@@ -128,6 +129,20 @@ public final class CardCosmetics {
         }, "RTCardLookup").start();
     }
 
+    // The main and staff lists arrive independently. A stationary card needs a layout pass after either.
+    private static volatile WeakReference<View> cardRoot = new WeakReference<>(null);
+
+    static void badgesChanged() {
+        View root = cardRoot.get();
+        if (root != null) root.post(() -> {
+            try {
+                if (root.isAttachedToWindow()) root.requestLayout();
+            } catch (Throwable t) {
+                tv.retwitch.mod.CrashReporter.report(TAG, "refresh card badges", t);
+            }
+        });
+    }
+
     /** UI pass: decorates the viewer card whose name view this is. Never throws. */
     public static void apply(Context context, View root) {
         try {
@@ -147,9 +162,7 @@ public final class CardCosmetics {
                 lookup(name.getText().toString(), root);
                 return;
             }
-            if (!RteBadgeStore.isLoaded()) {
-                root.postDelayed(root::requestLayout, RETRY_MS);
-            }
+            if (cardRoot.get() != root) cardRoot = new WeakReference<>(root);
             if (!id.equals(root.getTag(BADGE_TAG_KEY))) {
                 root.setTag(BADGE_TAG_KEY, id);
                 Log.i(TAG, "card " + name.getText() + " id " + id + " badge " + RteBadgeStore.getBadgeUrl(id)

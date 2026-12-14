@@ -537,7 +537,7 @@ Nick paints,Раскраска ников,Colores de nombre público,SettingsHoo
 Coloured nicks of RTE and 7TV users,Цветные ники пользователей RTE и 7TV,Nombres públicos coloreados de usuarios de RTE y 7TV,SettingsHook.java:643
 Other clients' badges,Значки других клиентов,Emblema de otros clientes,SettingsHook.java:646
 Highlight,Подсветка,Resaltar,SettingsHook.java:660
-Messages with your @nick,Сообщения с вашим @ником,Mensajes que contienen tu @nombre,SettingsHook.java:660
+Messages with your nick,Сообщения с вашим ником,Mensajes con tu nombre público,SettingsHook.java:658
 Colour,Цвет,Color,SettingsHook.java:662 SettingsHook.java:729
 Vibration,Вибрация,Vibración,SettingsHook.java:664
 When you're mentioned,Когда вас упомянули,Cuando te mencionan,SettingsHook.java:664
@@ -609,6 +609,7 @@ Hide buttons,Скрыть кнопки,Ocultar botones,SettingsHook.java:894
 Hide channel sections,Скрыть разделы канала,Ocultar secciones del canal,SettingsHook.java:903
 Channel page,Страница канала,Página del canal,SettingsHook.java:913 SettingsPreview.java:1813
 Channel page type,Вид страницы канала,Tipo de página del canal,SettingsHook.java:914
+Default (native),По умолчанию (нативная),Predeterminada (nativa),SettingsHook.java:913
 As Twitch decides,Как решит Twitch,Como decida Twitch,SettingsHook.java:915
 Native,Нативная,Nativa,SettingsHook.java:915
 Colours,Цвета,Colores,SettingsHook.java:918
@@ -1492,6 +1493,11 @@ Input above the keyboard,Поле ввода над клавиатурой,Campo
 "While typing in fullscreen, and wider than usual","На время набора в полном экране, и шире обычного","Al escribir en pantalla completa, con más anchura de lo habitual",Toggles.java:1033
 No blinking cursor,Без мигающего курсора,Sin cursor parpadeante,Toggles.java:1038
 After the keyboard closes. Android 11+,После закрытия клавиатуры. Android 11+,Después de cerrar el teclado. Android 11 o superior,Toggles.java:1039
+Native channel and category pages,Нативные страницы каналов и категорий,Páginas nativas de canales y categorías,Toggles.java:1043
+Third-party emotes and badges work in offline chat,В офлайн-чате работают сторонние смайлы и значки,Los emotes y las insignias de terceros funcionan en el chat sin conexión,Toggles.java:1045
+Twitch may open chat without mod emotes,Twitch может открыть чат без смайлов мода,Twitch puede abrir el chat sin los emotes del mod,Toggles.java:1046
+Chat opens with mod emotes,Чат открывается со смайлами мода,El chat se abre con los emotes del mod,Toggles.java:1046
+The home feed stays the same. A channel page type selected manually in App appearance takes priority.,Главная лента не меняется. Ручной выбор вида страницы канала в разделе «Оформление приложения» имеет приоритет.,El feed de inicio no cambia. El tipo de página del canal seleccionado en Apariencia de la aplicación tiene prioridad.,Toggles.java:1048
 Badges right after launch,Значки сразу после запуска,Emblemas justo después de iniciar,Toggles.java:1044
 "VIP, moderator, broadcaster, Prime","VIP, модератор, стример, Prime","VIP, moderador, emisor y Prime",Toggles.java:1045
 "After a cold start chat has no global badges, only sub ones","После холодного старта в чате нет общих значков, только сабовые","Tras un inicio en frío, el chat no muestra emblemas globales, solo los de suscriptor",Toggles.java:1047
@@ -1672,6 +1678,11 @@ A pinch on the chat changes it on the fly,Щипок по чату меняет 
 The same steps as Text size. Badges of messages already shown change when the message is drawn again,"Шаги те же, что у «Размера текста». Значки уже показанных сообщений меняются, когда сообщение перерисуется",Los mismos pasos que Tamaño del texto. Los emblemas de los mensajes ya mostrados cambian cuando el mensaje se vuelve a dibujar,Toggles.java:1455
 Coloured mentions,Цветные упоминания,Menciones en color,Toggles.java:1458
 "@nick in that viewer's colour and paint, once they have written","@ник цветом и раскраской этого зрителя, если он уже писал",@nombre aparece con el color y el estilo de ese espectador cuando ya ha escrito,Toggles.java:1459
+Mentions without @,Упоминания без @,Menciones sin @,Toggles.java:1472
+Also detect your nick without @ in messages,Реагировать и на ник без @ в тексте сообщения,Detectar también tu nombre sin @ en los mensajes,Toggles.java:1473
+Only @nick,Только @ник,Solo @nombre,Toggles.java:1474
+@nick or nick,@ник или ник,@nombre o nombre,Toggles.java:1474
+"Matches your whole login or display name regardless of case. Highlight, sound and vibration have separate switches.","Логин или отображаемое имя целиком, без учёта регистра. Подсветка, звук и вибрация включаются отдельно.","Busca tu nombre de usuario o nombre público completo sin distinguir mayúsculas de minúsculas. El resaltado, el sonido y la vibración se activan por separado.",Toggles.java:1475
 Replies to you,Ответы вам,Respuestas a tus mensajes,Toggles.java:1463
 "Like a mention: highlight, vibration and sound, whichever is on","Как упоминание: подсветка, вибрация и звук, что из них включено","Como una mención: resaltado, vibración y sonido, lo que esté activado",Toggles.java:1464
 """Copy and send""",«Копировать и отправить»,«Copiar y enviar»,Toggles.java:1468

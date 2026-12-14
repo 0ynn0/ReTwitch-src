@@ -1,5 +1,6 @@
 package tv.retwitch.mod.emotes;
 
+import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
@@ -30,6 +31,7 @@ import java.util.WeakHashMap;
 
 import tv.retwitch.mod.LinkPreviewSettings;
 import tv.retwitch.mod.CrashReporter;
+import tv.retwitch.mod.AppContext;
 import tv.retwitch.mod.ChannelTracker;
 import tv.retwitch.mod.ChatSettings;
 /**
@@ -132,13 +134,11 @@ public final class EmoteChatHook {
 
     /** The chat body builder's exit; it only runs inside the span group build, which noted the sender. */
     public static SpannedString injectThirdPartyEmotes(SpannedString original) {
-        return inject(original, ChatCosmetics.buildingSender());
+        // Reward injection sees the assembled "sender: body" later. Only scan the original body.
+        return inject(MentionHighlighter.onMessageBody(original), ChatCosmetics.buildingSender());
     }
 
     private static SpannedString inject(SpannedString original, String sender) {
-        // Mention vibration keys off the once-per-message body build, so do it
-        // here -- independent of whether any emote provider is enabled below.
-        MentionHighlighter.onMessageBody(original);
         try {
             if (original == null || original.length() == 0 || !isAnythingEnabled()) {
                 return original;
@@ -835,11 +835,12 @@ public final class EmoteChatHook {
      */
     public static Spanned onNoticeBound(Spanned body, TextView view) {
         try {
-            if (body == null || view == null || !isAnythingEnabled()) {
-                return body;
-            }
+            if (body == null || view == null) return body;
+            boolean emotes = isAnythingEnabled();
+            if (!emotes && body.getSpans(0, body.length(), RteBadgeSpan.class).length == 0) return body;
             BOUND_VIEWS.add(view);
-            SpannableStringBuilder builder = buildInjected(body, ChannelTracker.getCurrentChannelId(), null);
+            SpannableStringBuilder builder = emotes ? buildInjected(body, ChannelTracker.getCurrentChannelId(), null) : null;
+            builder = RteBadgeSpan.refresh(body, builder);
             Spanned bound = builder != null ? new SpannedString(builder) : body;
             attachAnimatedHosts(bound, view);
             ensureClickable(bound, view);
@@ -913,6 +914,14 @@ public final class EmoteChatHook {
 
     /** The badge size cap last handed to Twitch: smaller badge images stay smaller, the box keeps it. */
     private static volatile int badgeSize;
+
+    /** RTE uses Twitch's 18dp size even on rows with no native badges. The font may have changed since the last one. */
+    static int badgePixels() {
+        Context context = AppContext.get();
+        Resources res = context == null ? Resources.getSystem() : context.getResources();
+        int base = Math.round(18 * res.getDisplayMetrics().density);
+        return Math.max(1, Math.round(base * ChatSettings.getFontScale() / 100f));
+    }
 
     /** Twitch's chat image class and its type field (31.9.0 {@code ow60.b}, enum {@code ngp}), found once. */
     private static Class<?> imageClass;
@@ -1041,6 +1050,9 @@ public final class EmoteChatHook {
             return HOSTS_PLAIN;
         }
         int result = HOSTS_PLAIN;
+        for (RteBadgeSpan badge : spanned.getSpans(0, length, RteBadgeSpan.class)) {
+            badge.attach(textView);
+        }
         ImageSpan[] spans = spanned.getSpans(0, length, ImageSpan.class);
         for (ImageSpan span : spans) {
             Drawable drawable = span.getDrawable();
@@ -1080,11 +1092,7 @@ public final class EmoteChatHook {
      */
     public static void requestRefresh() {
         try {
-            // Refresh only drives third-party emote re-injection now: RTE
-            // badges are injected natively into Twitch's own badge list at
-            // message-build time (see ChatCosmetics.injectBadges), so they need
-            // no bind-time repaint pass here.
-            if (!isAnythingEnabled()) {
+            if (!isAnythingEnabled() && !ChatSettings.isRteBadgesEnabled()) {
                 return;
             }
             // Schedule-if-not-already-pending (fixed cadence), NOT remove+reschedule:
@@ -1199,6 +1207,21 @@ public final class EmoteChatHook {
         }
     }
 
+    // A cached RecyclerView row can come back without a new bind. Retry only after it comes back.
+    private static final View.OnAttachStateChangeListener REFRESH_ON_ATTACH = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) {
+            try {
+                view.removeOnAttachStateChangeListener(this);
+                if (BOUND_VIEWS.add((TextView) view)) requestRefresh();
+            } catch (Throwable t) {
+                Log.w(TAG, "row reattach failed", t);
+                CrashReporter.report(TAG, "row reattach failed", t);
+            }
+        }
+
+        @Override public void onViewDetachedFromWindow(View view) {}
+    };
+
     private static void refreshBoundViews() {
         if (BOUND_VIEWS.isEmpty()) {
             return;
@@ -1207,7 +1230,19 @@ public final class EmoteChatHook {
         // weak-backed set directly while it's being trimmed is fragile.
         List<TextView> views = new ArrayList<>(BOUND_VIEWS);
         for (TextView view : views) {
-            refreshTextView(view);
+            try {
+                if (view.isAttachedToWindow()) {
+                    refreshTextView(view);
+                } else {
+                    BOUND_VIEWS.remove(view);
+                    view.removeOnAttachStateChangeListener(REFRESH_ON_ATTACH);
+                    view.addOnAttachStateChangeListener(REFRESH_ON_ATTACH);
+                }
+            } catch (Throwable t) {
+                // A stale row must not abort the only refresh that delivers a late image to other rows.
+                Log.w(TAG, "row refresh failed", t);
+                CrashReporter.report(TAG, "row refresh failed", t);
+            }
         }
     }
 
@@ -1229,8 +1264,10 @@ public final class EmoteChatHook {
         if (!(current instanceof Spanned) || current.length() == 0) {
             return false;
         }
-        SpannableStringBuilder builder = buildInjected((Spanned) current, ChannelTracker.getCurrentChannelId(),
-                SevenTvPersonal.ownerOfRow(current));
+        Spanned line = (Spanned) current;
+        SpannableStringBuilder builder = isAnythingEnabled() ? buildInjected(line, ChannelTracker.getCurrentChannelId(),
+                SevenTvPersonal.ownerOfRow(line)) : null;
+        builder = RteBadgeSpan.refresh(line, builder);
         if (builder == null) {
             // Nothing new to span, but an already-placed stack may have had an
             // overlay image finish downloading since the last pass -- re-attach

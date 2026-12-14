@@ -1040,6 +1040,15 @@ public final class Toggles {
                     "After the keyboard closes. Android 11+")
             .look(SettingsPreview.INPUT, SettingsPreview.I_CURSOR).asNew("0.3.2-alpha");
 
+    public static final Toggle NATIVE_SCREENS = new Toggle("native_screens", "Нативные страницы каналов и категорий",
+            "Native channel and category pages", true, true)
+            .about("В офлайн-чате работают сторонние смайлы и значки", "Third-party emotes and badges work in offline chat")
+            .compare("Twitch может открыть чат без смайлов мода", "Чат открывается со смайлами мода",
+                    "Twitch may open chat without mod emotes", "Chat opens with mod emotes")
+            .note("Главная лента не меняется. Ручной выбор вида страницы канала в разделе «Оформление приложения» имеет приоритет.",
+                    "The home feed stays the same. A channel page type selected manually in App appearance takes priority.")
+            .asNew("0.5.64-beta");
+
     /** Bug fix: 31.9.0 defers the one global chat badge load on a cold start until a launch trace the RN home may never end. */
     public static final Toggle GLOBAL_BADGES_NOW = new Toggle("global_badges_now", "Значки сразу после запуска", "Badges right after launch", true, true)
             .about("VIP, модератор, стример, Prime",
@@ -1460,6 +1469,12 @@ public final class Toggles {
                     "@nick in that viewer's colour and paint, once they have written")
             .look(SettingsPreview.CHAT, SettingsPreview.C_COLOR_MENTION)
             .asNew("0.4.11-alpha");
+    public static final Toggle BARE_MENTIONS = new Toggle("bare_mentions", "Упоминания без @", "Mentions without @", false, true)
+            .about("Реагировать и на ник без @ в тексте сообщения", "Also detect your nick without @ in messages")
+            .compare("Только @ник", "@ник или ник", "Only @nick", "@nick or nick")
+            .note("Логин или отображаемое имя целиком, без учёта регистра. Подсветка, звук и вибрация включаются отдельно.",
+                    "Matches your whole login or display name regardless of case. Highlight, sound and vibration have separate switches.")
+            .asNew("0.5.64-beta");
     public static final Toggle REPLY_ALERTS = new Toggle("reply_alerts", "Ответы вам", "Replies to you", false)
             .about("Как упоминание: подсветка, вибрация и звук, что из них включено",
                     "Like a mention: highlight, vibration and sound, whichever is on")
@@ -1572,7 +1587,7 @@ public final class Toggles {
                     "A three-dot menu on the card", "The card without its menu").asNew("0.5.50-beta");
 
     /** Bug fixes (on by default), on their own page so they aren't switched off by accident. */
-    static final Toggle[] FIXES = {NO_MANIFEST_CACHE, FRESH_RN_PREVIEWS, FEED_TAB_INDICATOR, ALL_FOLLOWED_CATEGORIES, LANDSCAPE_INPUT_VISIBLE, IDLE_INPUT_CURSOR,
+    static final Toggle[] FIXES = {NATIVE_SCREENS, NO_MANIFEST_CACHE, FRESH_RN_PREVIEWS, FEED_TAB_INDICATOR, ALL_FOLLOWED_CATEGORIES, LANDSCAPE_INPUT_VISIBLE, IDLE_INPUT_CURSOR,
             GLOBAL_BADGES_NOW, BADGES_ON_BASELINE, LAYOUT_PICKER_ICONS, AUDIO_ONLY_UNMUTE, FOLLOWING_CATEGORY_TAP, NOTIFICATION_SEEK, SCREEN_OFF_PAUSED, NO_COPY_TOAST, PIP_CLEAN_VIDEO, PIP_PLAYBACK_STATE, CHAT_LINK_PIP, STOP_CLOSED_CLIP, VOD_CHAT_EMOTES, VAFT_LOW_LATENCY, PICKER_OUTSIDE_TAP, FIX_LOGIN};
 
     private Toggles() {

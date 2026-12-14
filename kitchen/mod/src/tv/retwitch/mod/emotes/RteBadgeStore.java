@@ -11,10 +11,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -24,6 +25,7 @@ import okhttp3.ResponseBody;
 import tv.retwitch.mod.CrashReporter;
 import tv.retwitch.mod.ChatSettings;
 import tv.retwitch.mod.TwitchAuth;
+import tv.retwitch.mod.ads.VaftLog;
 
 /**
  * In-memory roster of ReYohoho (RTE) chat badges, keyed by Twitch numeric
@@ -56,8 +58,8 @@ public final class RteBadgeStore {
      */
     private static final String API_BASE = "https://ext.rte.net.ru:8443";
     private static final String BADGE_USERS_PATH = "/api/badge-users";
-    /** Nick paints, as the extension's seventv/cosmetics: [{twitchId, paintId}] + {paints: [...]}. */
     private static final String STAFF_USERS_PATH = "/api/staff-users";
+    /** Nick paints, as the extension's seventv/cosmetics: [{twitchId, paintId}] + {paints: [...]}. */
     private static final String USER_PAINTS_PATH = "/api/user-paints";
     private static final String PAINTS_PATH = "/api/paints";
 
@@ -74,31 +76,22 @@ public final class RteBadgeStore {
      */
     private static final long POST_REGISTER_REFRESH_DELAY_MS = TimeUnit.SECONDS.toMillis(5);
 
-    private static final ScheduledExecutorService EXECUTOR =
-            Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
-                @Override
-                public Thread newThread(Runnable r) {
-                    Thread thread = new Thread(r, "ReTwitch-Badges");
-                    thread.setDaemon(true);
-                    return thread;
-                }
-            });
-
-    /**
-     * Immutable snapshot of {@code userId -> badgeUrl}, swapped wholesale on
-     * every successful refresh so {@link #getBadgeUrl} never sees a partially
-     * populated map and needs no locking.
-     */
-    private static volatile Map<String, String> roster = Collections.emptyMap();
-
-    /** {@code userId -> paint}, swapped whole like {@link #roster}. */
+    // A slow paint lookup, staff request or registration must not delay the main roster's retries.
+    private static final ScheduledExecutorService AUX = Executors.newScheduledThreadPool(2, r -> {
+        Thread thread = new Thread(r, "ReTwitch-Cosmetics");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final Roster BADGES = new Roster(BADGE_USERS_PATH, Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "ReTwitch-Badges");
+        thread.setDaemon(true);
+        return thread;
+    }));
+    private static final Roster STAFF = new Roster(STAFF_USERS_PATH, AUX);
     private static volatile Map<String, NickPaint> paints = Collections.emptyMap();
-    /** The staff roster, same shape as {@link #roster}: a second badge left of the regular one. */
-    private static volatile Map<String, String> staffRoster = Collections.emptyMap();
 
-    private static volatile String lastEtag = null;
     private static final AtomicBoolean started = new AtomicBoolean(false);
-    private static final AtomicBoolean selfRegistered = new AtomicBoolean(false);
+    private static String registeredUser; // Only the periodic registration task reads and writes this.
 
     private RteBadgeStore() {
     }
@@ -115,81 +108,63 @@ public final class RteBadgeStore {
             }
             Log.i(TAG, "starting badge roster (" + API_BASE + BADGE_USERS_PATH
                     + ", refresh every " + TimeUnit.MILLISECONDS.toMinutes(REFRESH_INTERVAL_MS) + " min)");
-            EXECUTOR.execute(REFRESH_TASK);
-            EXECUTOR.scheduleWithFixedDelay(
-                    REFRESH_TASK,
-                    REFRESH_INTERVAL_MS,
-                    REFRESH_INTERVAL_MS,
-                    TimeUnit.MILLISECONDS);
-            EXECUTOR.execute(REGISTER_TASK);
+            BADGES.executor.execute(BADGES);
+            STAFF.executor.execute(STAFF);
+            AUX.scheduleWithFixedDelay(() -> {
+                try {
+                    registerSelf();
+                    if (ChatSettings.isNickPaintsEnabled()) refreshPaints();
+                } catch (Throwable t) {
+                    Log.w(TAG, "cosmetics refresh failed", t);
+                    CrashReporter.report(TAG, "cosmetics refresh failed", t);
+                }
+            }, 0, REFRESH_INTERVAL_MS, TimeUnit.MILLISECONDS);
         } catch (Throwable t) {
             Log.w(TAG, "ensureStarted failed", t);
             CrashReporter.report(TAG, "ensureStarted failed", t);
         }
     }
 
-    private static final Runnable REGISTER_TASK = new Runnable() {
-        @Override
-        public void run() {
-            try {
-                registerSelf();
-            } catch (Throwable t) {
-                Log.w(TAG, "self-register crashed", t);
-                CrashReporter.report(TAG, "self-register crashed", t);
-            }
-        }
-    };
-
     /**
      * Self-reports the logged-in user's numeric id to the ReYohoho badge
      * backend ({@code POST /api/badge-users} with a {@code {"userId": "..."}}
      * body), which marks them as an extension/mod user so they get a badge --
      * the Android counterpart of the extension's {@code registerCurrentUser}.
-     * Runs once per session from app start ({@link RteFriends#install}), as the
-     * extension does; retried on each roster refresh until it succeeds. On success,
+     * Runs once per account from app start ({@link RteFriends#install}), as the
+     * extension does. Retried on the periodic cosmetics task until it succeeds. On success,
      * nudges a roster refresh shortly after so their own badge shows up quickly.
      */
     private static void registerSelf() {
         // Like the extension: sent on every start, whatever the badge setting.
         String userId = TwitchAuth.getUserId();
-        if (userId == null || userId.isEmpty()) {
-            Log.i(TAG, "self-register skipped: no logged-in user id");
-            return;
-        }
-        if (!selfRegistered.compareAndSet(false, true)) {
-            return;
-        }
-
-        Response response = null;
-        try {
-            RequestBody body = RequestBody.create(JSON, "{\"userId\":\"" + userId + "\"}");
-            Request request = new Request.Builder()
-                    .url(API_BASE + BADGE_USERS_PATH)
-                    .header("Accept", "application/json")
-                    .post(body)
-                    .build();
-            response = EmoteHttp.sharedClient().newCall(request).execute();
-            if (response.isSuccessful()) {
-                Log.i(TAG, "self-registered userId=" + userId + " (HTTP " + response.code() + ")");
-                // Refresh soon so we pick up our own freshly-granted badge.
-                EXECUTOR.schedule(REFRESH_TASK, POST_REGISTER_REFRESH_DELAY_MS, TimeUnit.MILLISECONDS);
-            } else {
-                Log.w(TAG, "self-register failed: HTTP " + response.code() + " for userId=" + userId);
-                selfRegistered.set(false);
+        if (userId == null || userId.isEmpty() || userId.equals(registeredUser)) return;
+        RequestBody body = RequestBody.create(JSON, "{\"userId\":\"" + userId + "\"}");
+        Request request = new Request.Builder()
+                .url(API_BASE + BADGE_USERS_PATH)
+                .header("Accept", "application/json")
+                .post(body)
+                .build();
+        try (Response response = EmoteHttp.sharedClient().newCall(request).execute()) {
+            if (!response.isSuccessful()) {
+                Log.w(TAG, "self-register failed: HTTP " + response.code());
+                return;
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "self-register error for userId=" + userId + ": " + t);
-            selfRegistered.set(false);
-        } finally {
-            if (response != null) {
-                response.close();
-            }
+            registeredUser = userId;
+            Log.i(TAG, "self-registered (HTTP " + response.code() + ")");
+            // Serialise with the first GET. Avoid a second full download for existing users.
+            BADGES.executor.execute(() -> {
+                try {
+                    if (BADGES.failures == 0 && !BADGES.users.containsKey(userId)) {
+                        BADGES.schedule(POST_REGISTER_REFRESH_DELAY_MS);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "post-registration refresh failed", t);
+                    CrashReporter.report(TAG, "post-registration refresh failed", t);
+                }
+            });
+        } catch (IOException e) {
+            Log.w(TAG, "self-register error: " + e);
         }
-    }
-
-    /** Whether the roster has arrived: until then {@link #getBadgeUrl} is null for everyone. */
-    public static boolean isLoaded() {
-        return !roster.isEmpty();
     }
 
     /** @return this user's RTE badge image URL, or {@code null} if they have none / roster not loaded yet. */
@@ -197,12 +172,12 @@ public final class RteBadgeStore {
         if (userId == null || userId.isEmpty()) {
             return null;
         }
-        return roster.get(userId);
+        return BADGES.users.get(userId);
     }
 
     /** @return this user's "ReYohoho Staff" badge image URL, or {@code null}. */
     public static String getStaffBadgeUrl(String userId) {
-        return userId == null ? null : staffRoster.get(userId);
+        return userId == null ? null : STAFF.users.get(userId);
     }
 
     /**
@@ -380,125 +355,103 @@ public final class RteBadgeStore {
         }
     }
 
-    private static final Runnable REFRESH_TASK = new Runnable() {
-        @Override
-        public void run() {
+    /** One chain of requests per list. Only the owner's executor touches the timer and validator. */
+    private static final class Roster implements Runnable {
+        final String path;
+        final ScheduledExecutorService executor;
+        volatile Map<String, String> users = Collections.emptyMap();
+        private ScheduledFuture<?> next;
+        private String etag;
+        private int failures;
+
+        Roster(String path, ScheduledExecutorService executor) {
+            this.path = path;
+            this.executor = executor;
+        }
+
+        void schedule(long delayMs) {
+            if (next != null) next.cancel(false);
+            next = executor.schedule(this, delayMs, TimeUnit.MILLISECONDS);
+        }
+
+        @Override public void run() {
             try {
-                if (ChatSettings.isNickPaintsEnabled()) {
-                    refreshPaints();
+                next = null;
+                long delay = REFRESH_INTERVAL_MS;
+                try {
+                    String result = fetch();
+                    failures = 0;
+                    Log.i(TAG, path + " " + result);
+                    VaftLog.log("RTE " + path + " " + result);
+                } catch (Throwable t) {
+                    delay = retryMs(++failures);
+                    String reason = t instanceof IOException ? t.getMessage() : t.getClass().getSimpleName();
+                    String message = path + " failed (" + reason + "), keeping " + users.size()
+                            + " users, retry in " + delay / 1000 + "s";
+                    Log.w(TAG, message);
+                    VaftLog.log("RTE " + message);
+                    if (!(t instanceof IOException)) CrashReporter.report(TAG, "roster refresh failed", t);
                 }
-                refresh();
-                refreshStaff();
-                // Signed in after the start: register on the next refresh.
-                if (!selfRegistered.get()) {
-                    registerSelf();
-                }
+                schedule(delay);
             } catch (Throwable t) {
-                // Daemon background thread: an escaped throwable would crash
-                // the whole app, so swallow everything.
-                Log.w(TAG, "badge roster refresh crashed", t);
-                CrashReporter.report(TAG, "badge roster refresh crashed", t);
+                Log.w(TAG, "scheduling badge refresh failed", t);
+                CrashReporter.report(TAG, "scheduling badge refresh failed", t);
             }
         }
-    };
 
-    private static void refreshStaff() {
-        try {
-            Map<String, String> next = parse(get(STAFF_USERS_PATH));
-            if (next != null && !next.equals(staffRoster)) {
-                staffRoster = Collections.unmodifiableMap(next);
-                Log.i(TAG, "staff roster loaded: " + next.size() + " users");
-                EmoteChatHook.requestRefresh();
-            }
-        } catch (IOException e) {
-            Log.w(TAG, "staff roster fetch I/O error: " + e);
-        }
-    }
-
-    private static void refresh() {
-        Request.Builder builder = new Request.Builder()
-                .url(API_BASE + BADGE_USERS_PATH)
-                .header("Accept", "application/json");
-        String etag = lastEtag;
-        if (etag != null) {
-            builder.header("If-None-Match", etag);
-        }
-
-        Response response = null;
-        try {
-            response = EmoteHttp.sharedClient().newCall(builder.build()).execute();
-            int code = response.code();
-            if (code == 304) {
-                Log.d(TAG, "badge roster unchanged (304)");
-                return;
-            }
-            if (!response.isSuccessful()) {
-                Log.w(TAG, "badge roster fetch failed: HTTP " + code);
-                return;
-            }
-
-            String newEtag = response.header("ETag");
-            ResponseBody body = response.body();
-            String json = body != null ? body.string() : "";
-
-            Map<String, String> next = parse(json);
-            if (next == null) {
-                return;
-            }
-
-            boolean changed = !next.equals(roster);
-            roster = Collections.unmodifiableMap(next);
-            if (newEtag != null) {
-                lastEtag = newEtag;
-            }
-            Log.i(TAG, "badge roster loaded: " + next.size() + " users" + (changed ? " (changed)" : ""));
-
-            if (changed) {
-                // Redraw badges on messages already on screen.
-                EmoteChatHook.requestRefresh();
-            }
-        } catch (IOException e) {
-            Log.w(TAG, "badge roster fetch I/O error: " + e);
-        } catch (Throwable t) {
-            Log.w(TAG, "badge roster refresh failed", t);
-            CrashReporter.report(TAG, "badge roster refresh failed", t);
-        } finally {
-            if (response != null) {
-                response.close();
+        private String fetch() throws IOException {
+            Request.Builder request = new Request.Builder().url(API_BASE + path)
+                    .header("Accept", "application/json")
+                    // Revalidate after registration and after bad payloads, even inside OkHttp's freshness window.
+                    .header("Cache-Control", "no-cache");
+            if (etag != null) request.header("If-None-Match", etag);
+            try (Response response = EmoteHttp.sharedClient().newCall(request.build()).execute()) {
+                if (response.code() == 304 && etag != null) return "unchanged (304)";
+                ResponseBody body = response.body();
+                if (response.code() != 200 || body == null) throw new IOException("HTTP " + response.code());
+                Map<String, String> parsed = parse(body.string(), STAFF_USERS_PATH.equals(path));
+                if (parsed == null) throw new IOException("invalid roster");
+                boolean changed = !users.equals(parsed);
+                if (changed) users = Collections.unmodifiableMap(parsed);
+                etag = response.header("ETag");
+                if (changed) {
+                    EmoteChatHook.requestRefresh();
+                    CardCosmetics.badgesChanged();
+                }
+                return users.size() + " users" + (changed ? " (changed)" : " (unchanged)");
             }
         }
     }
 
-    /**
-     * Parses the badge-users payload into a {@code userId -> badgeUrl} map.
-     * Accepts the extension's array-of-objects shape
-     * ({@code [{"userId": "...", "badgeUrl": "..."}, ...]}). Returns
-     * {@code null} on a shape we don't recognise so the caller keeps the
-     * previous roster rather than clobbering it with an empty map.
-     */
-    private static Map<String, String> parse(String json) {
-        if (json == null || json.isEmpty()) {
-            return null;
-        }
+    static long retryMs(int failures) {
+        return Math.min(120_000L, 3_000L << Math.min(6, Math.max(0, failures - 1)));
+    }
+
+    /** Reject empty primary lists and unrecognised shapes without replacing the last good snapshot or ETag. */
+    static Map<String, String> parse(String json, boolean allowEmpty) {
+        if (json == null || json.isEmpty()) return null;
         try {
             JSONArray list = new JSONArray(json);
             Map<String, String> result = new HashMap<>(Math.max(16, list.length() * 2));
+            // The same versioned image is shared by thousands of users. Validate and retain it once.
+            Map<String, String> urls = new HashMap<>();
             for (int i = 0; i < list.length(); i++) {
                 JSONObject entry = list.optJSONObject(i);
-                if (entry == null) {
-                    continue;
+                if (entry == null || entry.isNull("userId") || entry.isNull("badgeUrl")) continue;
+                String userId = entry.optString("userId").trim();
+                if (!TwitchAuth.isDigits(userId)) continue;
+                String badgeUrl = entry.optString("badgeUrl");
+                String checked = urls.get(badgeUrl);
+                if (checked == null) {
+                    HttpUrl url = HttpUrl.parse(badgeUrl);
+                    if (url == null || !url.isHttps()) continue;
+                    checked = url.toString();
+                    urls.put(badgeUrl, checked);
                 }
-                String userId = entry.optString("userId", null);
-                String badgeUrl = entry.optString("badgeUrl", null);
-                if (userId == null || userId.isEmpty() || badgeUrl == null || badgeUrl.isEmpty()) {
-                    continue;
-                }
-                result.put(userId, badgeUrl);
+                result.put(userId, checked);
             }
-            return result;
-        } catch (Throwable t) {
-            Log.w(TAG, "badge roster parse failed", t);
-            CrashReporter.report(TAG, "badge roster parse failed", t);
+            return !result.isEmpty() || allowEmpty && list.length() == 0 ? result : null;
+        } catch (org.json.JSONException ignored) {
             return null;
         }
     }

@@ -11,6 +11,18 @@ import org.json.JSONObject;
 public final class SevenTvPersonalSelfCheck {
 
     public static void main(String[] args) throws Exception {
+        // sTaay on refferency: 13 frames in both, but the last is 40 ms in GIF vs 1120 ms in WebP.
+        JSONObject gif = new JSONObject().put("name", "2x.gif").put("format", "GIF");
+        JSONObject webp = new JSONObject().put("name", "2x.webp").put("format", "WEBP");
+        JSONArray files = new JSONArray().put(gif).put(webp);
+        assert "2x.webp".equals(SevenTvClient.pickBestFile(files, true, 28));
+        assert "2x.webp".equals(SevenTvClient.pickBestFile(files, true, 37));
+        assert "2x.gif".equals(SevenTvClient.pickBestFile(files, true, 26));
+        assert "2x.gif".equals(SevenTvClient.pickBestFile(files, true, 27));
+        assert "2x.webp".equals(SevenTvClient.pickBestFile(files, false, 26));
+        assert "2x.gif".equals(SevenTvClient.pickBestFile(new JSONArray().put(gif), true, 34));
+        assert "2x.webp".equals(SevenTvClient.pickBestFile(new JSONArray().put(webp), true, 27));
+
         // As seen on yui2d: lux753357's set with the zero-width `wa` (entry flags 1, data flags 0).
         JSONObject wa = emote("wa", 1, 0, "PERSONAL", "LISTED");
         assert SevenTvClient.parseEmoteArray(new JSONArray().put(wa)).get("wa").zeroWidth;

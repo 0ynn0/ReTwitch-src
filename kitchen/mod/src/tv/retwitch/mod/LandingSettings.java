@@ -68,7 +68,7 @@ public final class LandingSettings {
 
     private static final String KEY_CHANNEL_PAGE = "channel_page_mode";
 
-    /** The channel page: 0 as Twitch decides (experiment Android-Ultralight-Profile), 1 native, 2 React Native. */
+    /** The channel page: 0 default (native fix or Twitch experiment), 1 native, 2 React Native. */
     public static int getChannelPageMode() {
         Context context = AppContext.get();
         int mode = context == null ? 0 : prefs(context).getInt(KEY_CHANNEL_PAGE, 0);

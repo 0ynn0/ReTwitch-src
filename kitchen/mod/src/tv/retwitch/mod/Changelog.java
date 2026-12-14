@@ -13,6 +13,17 @@ import android.text.TextUtils;
 public final class Changelog {
 
     private static final String[][] ENTRIES = {
+            {"0.5.64-beta",
+                    "Страницы каналов и категорий теперь по умолчанию нативные. В офлайн-чате снова работают сторонние смайлы и значки. Настройка в разделе «Исправления»\n"
+                            + "После сбоя сети значки RTE догружаются даже в уже показанных сообщениях. На Android 9 и новее значки в чате сохраняют анимацию\n"
+                            + "На Android 9 и новее смайлы 7TV и BTTV по умолчанию загружаются в WebP. У смайлов вроде sTaay вернулась пауза перед повтором анимации\n"
+                            + "Упоминания теперь срабатывают и на ник без @. Чтобы вернуть прежний режим, отключите «Упоминания без @» в разделе «Чат» > «Упоминания»\n"
+                            + "Разные сообщения с одинаковым текстом снова могут вызвать уведомление. Ответ с упоминанием вызывает одно уведомление",
+                    "Channel and category pages now default to native screens. Third-party emotes and badges work in offline chat again. You can change this in Fixes\n"
+                            + "RTE badges load again after network failures, including on earlier messages. Animated badges play in chat on Android 9 and newer\n"
+                            + "7TV and BTTV emotes now default to WebP on Android 9 and newer. Emotes like sTaay pause again before repeating\n"
+                            + "Mentions now also match your nick without @. To require @ again, turn off Mentions without @ in Chat > Mentions\n"
+                            + "Separate messages with the same text can each trigger an alert. A reply that also mentions you triggers just one alert"},
             {"0.5.62-beta",
                     "В разделе «Сеть и доступ» и в быстрой настройке прокси теперь называется «Прокси плейлиста». Он помогает разблокировать исходное качество. Через прокси загружается список доступных разрешений, а само видео идёт напрямую с Twitch\n"
                             + "Режим «Авто» сравнивает доступные разрешения, частоту кадров и время ответа серверов для открытого канала\n"

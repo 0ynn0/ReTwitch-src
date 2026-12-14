@@ -796,8 +796,17 @@ public final class UiHider {
      * asked only once the React Native shell is on (not on tablets or logged out), or the viewer's pick.
      */
     public static boolean channelPageRn(boolean twitch) {
-        int mode = LandingSettings.getChannelPageMode();
-        return mode == 0 ? twitch : mode == 2;
+        try {
+            return useRnPage(twitch, LandingSettings.getChannelPageMode(), Toggles.on(Toggles.NATIVE_SCREENS));
+        } catch (Throwable t) {
+            Log.w(TAG, "channel page choice failed", t);
+            CrashReporter.report(TAG, "channel page choice failed", t);
+            return twitch;
+        }
+    }
+
+    static boolean useRnPage(boolean twitch, int mode, boolean nativeScreens) {
+        return mode == 2 || (mode == 0 && !nativeScreens && twitch);
     }
 
     /** ProfileShelvesPatch: a shelf of the native channel page's Home tab, by its key, that the viewer hid. */

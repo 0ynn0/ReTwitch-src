@@ -1,12 +1,17 @@
 package tv.retwitch.mod.emotes;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.SpannedString;
+import android.text.style.URLSpan;
 import android.util.Log;
 import android.view.View;
 import android.widget.TextView;
@@ -17,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import tv.retwitch.mod.CrashReporter;
@@ -30,41 +36,10 @@ import tv.retwitch.mod.TwitchAuth;
 import tv.retwitch.mod.UiHider;
 
 /**
- * Highlights chat messages that @mention the logged-in user and buzzes the
- * device when a new one arrives -- the ReTwitch counterpart to Twitch's own
- * (server-gated, often unavailable) mention treatment.
- *
- * <h3>Token-based detection (like PurpleTV)</h3>
- * The mention decision is taken from Twitch's own structured message tokens,
- * not by scanning rendered text. The chat body builder (the method that turns
- * one message's token list into its {@code SpannedString}) iterates every
- * token; for a mention token it reads the target login off the token and
- * prepends '@'. Our patch ({@code EmoteChatPatch}) injects into that exact
- * spot:
- * <ul>
- *   <li>{@link #beginMessage()} at the builder's entry resets a per-build
- *       (thread-local) "mentions me" flag;</li>
- *   <li>{@link #noteMention(String)} at the mention branch flips that flag on
- *       when the token's login equals the logged-in user's (exact,
- *       case-insensitive -- no substring/'@' guessing);</li>
- *   <li>{@link #onMessageBody(CharSequence)} at the builder's return consumes
- *       the flag: it buzzes (subject to the gates below) and remembers the
- *       message <em>body</em> so the row bind can paint it.</li>
- * </ul>
- *
- * <h3>Why the highlight is correlated by body text</h3>
- * The builder produces the message <em>body</em> only ("@name ..."), while the
- * row {@code TextView} bound later shows the full row ("sender: @name ..."):
- * different strings, and the tokens aren't available at bind time. So a build
- * that mentions us records its body in a tiny LRU (only our own mentions ever
- * land there, so it stays a handful of entries); {@link #applyHighlight} then
- * flags a row whose text contains one of those bodies. This keeps the
- * highlight decision token-accurate without a second, fragile fingerprint on
- * the message factory / row model.
- *
- * <p>Deliberately plain-SDK only (no Twitch-internal classes): every entry
- * point runs inside Twitch's own code with no try/catch on the smali side, so
- * each swallows all throwables.
+ * Twitch's structured @mention tokens and standalone nicknames share one alert path.
+ * Only the message body is checked, before the sender, timestamp and badges are added.
+ * A non-rendering span survives Twitch's row assembly and scrolling, so even a one-word
+ * mention cannot highlight unrelated rows containing the same substring.
  */
 public final class MentionHighlighter {
 
@@ -75,87 +50,105 @@ public final class MentionHighlighter {
     /** Floor between two buzzes, so a burst of mentions can't machine-gun the motor. */
     private static final long MIN_VIBRATE_INTERVAL_MS = 700L;
 
-    private static volatile String cachedUsername;
-    private static volatile String cachedUserId;
-    private static long lastVibrateAt = 0L;
+    private static volatile Names cachedNames;
+    private static boolean watchingAccount;
+    private static final SharedPreferences.OnSharedPreferenceChangeListener ACCOUNT = (prefs, key) -> {
+        synchronized (MentionHighlighter.class) {
+            cachedNames = null;
+        }
+    };
     /** The row model's {@code ReplyParentInfo} field. */
     private static Field replyField;
     /** The row being bound replies to the user, read once by {@link #applyHighlight}. UI thread. */
     private static boolean rowReply;
 
-    /**
-     * Per-build "this message mentions me" flag, set while Twitch's chat body
-     * builder walks one message's tokens (see {@link #beginMessage} /
-     * {@link #noteMention}) and consumed at the builder's return
-     * ({@link #onMessageBody}). Thread-local because, while chat rendering is
-     * effectively main-thread, nothing here relies on that -- and a stray
-     * build on another thread must never leak its flag into a different one.
-     */
-    private static final ThreadLocal<Boolean> buildMentionsMe = new ThreadLocal<>();
+    /** The body builder can run away from the main thread. Both values belong to the same build. */
+    private static final class BuildState {
+        String messageId;
+        boolean mentionsMe;
+    }
 
-    /** Small LRU of recently-buzzed message hashes so a rebind/repeat won't re-buzz. */
-    private static final Map<Integer, Boolean> recentlyVibrated =
-            new LinkedHashMap<Integer, Boolean>(16, 0.75f, false) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<Integer, Boolean> eldest) {
-                    return size() > 128;
-                }
-            };
+    private static final ThreadLocal<BuildState> BUILD = ThreadLocal.withInitial(BuildState::new);
+    private static final AlertGate ALERTS = new AlertGate();
 
-    /**
-     * LRU of message <em>bodies</em> (as rendered by the builder) that mention
-     * the logged-in user. Only our own mentions ever get inserted, so this
-     * stays tiny; {@link #applyHighlight} scans it to decide whether a bound
-     * row (whose text contains the body) should be washed with
-     * {@link ChatSettings#getMentionColor()}.
-     */
-    private static final Map<String, Boolean> mentionedBodies =
-            new LinkedHashMap<String, Boolean>(16, 0.75f, false) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
-                    return size() > 128;
-                }
-            };
+    /** A reply and its body share one message id. Two people can send the exact same text. */
+    static final class AlertGate {
+        private long lastAlert = -MIN_VIBRATE_INTERVAL_MS;
+        private final Map<String, Boolean> seen = new LinkedHashMap<String, Boolean>() {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > 128;
+            }
+        };
 
-    /** Bodies that contain a highlight word ({@link Terms}); same LRU shape as {@link #mentionedBodies}. */
-    private static final Map<String, Boolean> wordBodies =
-            new LinkedHashMap<String, Boolean>(16, 0.75f, false) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
-                    return size() > 128;
-                }
-            };
+        synchronized boolean accept(String id, long now, long sinceOpen) {
+            if (id != null && !id.isEmpty() && seen.put(id, Boolean.TRUE) != null) return false;
+            if (sinceOpen < HISTORY_GRACE_MS || now - lastAlert < MIN_VIBRATE_INTERVAL_MS) return false;
+            lastAlert = now;
+            return true;
+        }
+    }
+
+    private static final Object MENTION = new Object();
+    private static final Object WORD = new Object();
 
     private MentionHighlighter() {
     }
 
-    private static String username() {
-        String cached = cachedUsername;
-        if (cached == null) {
-            cached = TwitchAuth.getUsername().toLowerCase(Locale.US);
-            cachedUsername = cached;
-            Log.i(TAG, "resolved username='" + cached + "'"
-                    + (cached.isEmpty() ? " (EMPTY -> mention detection disabled)" : ""));
+    private static Names names() {
+        Names cached = cachedNames;
+        if (cached != null) return cached;
+        synchronized (MentionHighlighter.class) {
+            if (cachedNames == null) {
+                if (!watchingAccount && AppContext.get() != null) {
+                    TwitchAuth.watchAccount(ACCOUNT);
+                    watchingAccount = true;
+                }
+                Names resolved = new Names(TwitchAuth.getUsername(), TwitchAuth.getDisplayName(), TwitchAuth.getUserId());
+                if (watchingAccount) cachedNames = resolved;
+                return resolved;
+            }
+            return cachedNames;
         }
-        return cached;
     }
 
     private static boolean isMe(Object userId) {
-        String me = cachedUserId;
-        if (me == null) {
-            me = TwitchAuth.getUserId();
-            cachedUserId = me;
-        }
+        String me = names().id;
         return !me.isEmpty() && me.equals(userId);
     }
 
-    /** Short, single-line preview of a message for logcat (no newlines, capped). */
-    private static String snippet(CharSequence text) {
-        if (text == null) {
-            return "<null>";
+    /** Compiled once per account. Match the login and a localised display name as whole words. */
+    static final class Names {
+        final String login, display, id;
+        private final Pattern pattern;
+
+        Names(String login, String display, String id) {
+            this.login = login;
+            this.display = display;
+            this.id = id;
+            String alternatives = login.isEmpty() ? "" : Pattern.quote(login);
+            if (!display.isEmpty() && !display.equalsIgnoreCase(login)) {
+                alternatives += (alternatives.isEmpty() ? "" : "|") + Pattern.quote(display);
+            }
+            pattern = alternatives.isEmpty() ? null : Pattern.compile(
+                    "(?<![\\p{L}\\p{N}\\p{M}_@/])@?(?:" + alternatives + ")(?![\\p{L}\\p{N}\\p{M}_@])",
+                    Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         }
-        String s = text.toString().replace('\n', ' ');
-        return s.length() > 80 ? s.substring(0, 80) + "\u2026" : s;
+
+        boolean matchesToken(String name) {
+            return !name.isEmpty() && (name.equalsIgnoreCase(login) || name.equalsIgnoreCase(display));
+        }
+
+        boolean inBody(CharSequence text, String sender) {
+            if (pattern == null || text == null || !id.isEmpty() && id.equals(sender)) return false;
+            Matcher match = pattern.matcher(text);
+            while (match.find()) {
+                if (text instanceof Spanned && ((Spanned) text).getSpans(match.start(), match.end(), URLSpan.class).length > 0) {
+                    continue;
+                }
+                return true;
+            }
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -168,9 +161,11 @@ public final class MentionHighlighter {
      * inside Twitch's own code with no try/catch on the smali side -- must
      * never throw.
      */
-    public static void beginMessage() {
+    public static void beginMessage(String messageId) {
         try {
-            buildMentionsMe.set(Boolean.FALSE);
+            BuildState state = BUILD.get();
+            state.messageId = messageId;
+            state.mentionsMe = false;
         } catch (Throwable t) {
             Log.w(TAG, "beginMessage failed", t);
             CrashReporter.report(TAG, "beginMessage failed", t);
@@ -187,44 +182,15 @@ public final class MentionHighlighter {
             if (rawLogin == null) {
                 return;
             }
-            String user = username();
-            if (user.isEmpty()) {
-                return;
-            }
-            if (rawLogin.trim().equalsIgnoreCase(user)) {
-                buildMentionsMe.set(Boolean.TRUE);
-                Log.d(TAG, "noteMention: matched '" + rawLogin + "'");
-            }
+            if (names().matchesToken(rawLogin.trim())) BUILD.get().mentionsMe = true;
         } catch (Throwable t) {
             Log.w(TAG, "noteMention failed", t);
             CrashReporter.report(TAG, "noteMention failed", t);
         }
     }
 
-    /** Reads and clears the per-build flag. */
-    private static boolean takeBuildFlag() {
-        Boolean flag = buildMentionsMe.get();
-        buildMentionsMe.set(Boolean.FALSE);
-        return flag != null && flag;
-    }
-
-    /** Whether a bound row's text contains one of the recorded bodies (token-detected mentions, or highlight words). */
-    private static boolean isRecorded(Map<String, Boolean> bodies, CharSequence text) {
-        if (text == null) {
-            return false;
-        }
-        String haystack = text.toString();
-        synchronized (bodies) {
-            if (bodies.isEmpty()) {
-                return false;
-            }
-            for (String body : bodies.keySet()) {
-                if (!body.isEmpty() && haystack.contains(body)) {
-                    return true;
-                }
-            }
-        }
-        return false;
+    private static boolean marked(CharSequence text, Object marker) {
+        return text instanceof Spanned && ((Spanned) text).getSpanStart(marker) >= 0;
     }
 
     // ------------------------------------------------------------------
@@ -238,7 +204,8 @@ public final class MentionHighlighter {
         try {
             if (tags != null && Toggles.on(Toggles.REPLY_ALERTS) && !"1".equals(String.valueOf(tags.get("historical")))
                     && isMe(tags.get("reply-parent-user-id")) && !isMe(tags.get("user-id"))) {
-                alert(String.valueOf(tags.get("id")));
+                Object id = tags.get("id");
+                alert(id == null ? null : id.toString());
             }
         } catch (Throwable t) {
             Log.w(TAG, "onChatMessage failed", t);
@@ -278,7 +245,7 @@ public final class MentionHighlighter {
 
     /**
      * Per-row-bind: paints {@code textView}'s background with the highlight
-     * colour if {@code text} contains a token-detected mention of the user, or
+     * colour if {@code text} contains a mention of the user, or
      * clears it to transparent otherwise (so a recycled row never keeps a
      * previous message's highlight). No-op when the feature is off.
      */
@@ -297,8 +264,8 @@ public final class MentionHighlighter {
             if (!ChatSettings.isMentionHighlightEnabled() && !Toggles.on(Toggles.FIRST_MESSAGE) && terms.isEmpty()) {
                 return;
             }
-            boolean mentioned = reply || ChatSettings.isMentionHighlightEnabled() && isRecorded(mentionedBodies, text);
-            boolean word = !mentioned && !terms.isEmpty() && (isRecorded(wordBodies, text) || terms.byNick(text));
+            boolean mentioned = reply || ChatSettings.isMentionHighlightEnabled() && marked(text, MENTION);
+            boolean word = !mentioned && !terms.isEmpty() && (marked(text, WORD) || terms.byNick(text));
             tintReplyHeader(textView, reply);
             FirstMessageHighlight.apply(textView, first, mentioned ? ChatSettings.getMentionColor()
                     : word ? ChatSettings.getWordsColor() : Color.TRANSPARENT);
@@ -318,62 +285,32 @@ public final class MentionHighlighter {
         }
     }
 
-    /**
-     * Once per message body build: consumes the token-detected "mentions me"
-     * flag. If set, records the body for the row bind's highlight and buzzes --
-     * subject to the feature toggle, the channel-open grace window (skip
-     * backlog), a global rate limit, and a per-message dedupe.
-     */
-    public static void onMessageBody(CharSequence text) {
+    /** One alert at build time, even when the message contains both @login and login. */
+    static SpannedString onMessageBody(SpannedString text) {
         try {
-            boolean mentioned = takeBuildFlag();
-            if (!mentioned) {
-                if (text != null && terms().inBody(text)) {
-                    synchronized (wordBodies) {
-                        wordBodies.put(text.toString(), Boolean.TRUE);
-                    }
-                }
-                return;
-            }
-            if (text != null) {
-                synchronized (mentionedBodies) {
-                    mentionedBodies.put(text.toString(), Boolean.TRUE);
-                }
-            }
-            alert(text);
+            BuildState state = BUILD.get();
+            if (text == null || text.length() == 0) return text;
+            String sender = ChatCosmetics.buildingSender();
+            boolean mentioned = state.mentionsMe ? !isMe(sender)
+                    : Toggles.on(Toggles.BARE_MENTIONS) && names().inBody(text, sender);
+            if (!mentioned && !terms().inBody(text)) return text;
+            SpannableString marked = new SpannableString(text);
+            marked.setSpan(mentioned ? MENTION : WORD, 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (mentioned) alert(state.messageId);
+            return new SpannedString(marked);
         } catch (Throwable t) {
             Log.w(TAG, "onMessageBody failed", t);
             CrashReporter.report(TAG, "onMessageBody failed", t);
+            return text;
         }
     }
 
-    /** Vibration and sound, subject to the settings and the gates in {@link #onMessageBody}. {@code text} is the dedupe key. */
-    private static void alert(CharSequence text) {
+    private static void alert(String messageId) {
         boolean buzz = ChatSettings.isMentionVibrateEnabled();
         boolean sound = ChatSettings.isMentionSoundEnabled();
-        if (!buzz && !sound) {
-            return;
-        }
-        long sinceOpen = ChannelTracker.getMillisSinceChannelOpen();
-        if (sinceOpen < HISTORY_GRACE_MS) {
-            Log.d(TAG, "alert: within channel-open grace (" + sinceOpen + "ms) -> skip vibrate");
-            return; // still loading the channel's backlog -- don't buzz for it
-        }
-        int key = text == null ? 0 : text.toString().hashCode();
-        synchronized (recentlyVibrated) {
-            if (recentlyVibrated.containsKey(key)) {
-                Log.d(TAG, "alert: already vibrated -> skip");
-                return;
-            }
-            recentlyVibrated.put(key, Boolean.TRUE);
-        }
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastVibrateAt < MIN_VIBRATE_INTERVAL_MS) {
-            Log.d(TAG, "alert: rate-limited -> skip vibrate");
-            return;
-        }
-        lastVibrateAt = now;
-        Log.i(TAG, "alert: snippet=\"" + snippet(text) + "\"");
+        if (!buzz && !sound) return;
+        if (!ALERTS.accept(messageId, SystemClock.elapsedRealtime(), ChannelTracker.getMillisSinceChannelOpen())) return;
+        Log.d(TAG, "mention alert");
         if (buzz) {
             vibrate();
         }

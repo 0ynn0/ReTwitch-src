@@ -1,5 +1,7 @@
 package tv.retwitch.mod.emotes;
 
+import android.os.Build;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -114,7 +116,7 @@ final class SevenTvClient {
                 baseUrl = "https:" + baseUrl;
             }
             boolean animated = data.optBoolean("animated", false);
-            String file = pickBestFile(host.optJSONArray("files"), animated);
+            String file = pickBestFile(host.optJSONArray("files"), animated, Build.VERSION.SDK_INT);
             if (file == null) {
                 continue;
             }
@@ -134,23 +136,22 @@ final class SevenTvClient {
     }
 
     /**
-     * For animated emotes, prefers a GIF of the configured size ({@link EmoteSettings#getQuality},
-     * then 2x, then 1x): 7TV always lists a GIF variant alongside AVIF/WEBP for animated emotes,
-     * and it's the only animated format the API 26/27 decode path ({@code Movie}) handles. For
-     * static emotes, prefers WEBP (smaller), then PNG, same size order.
+     * 7TV's GIF transcode can lose the last frame's hold (sTaay: 40 ms vs 1120 ms in WebP).
+     * Android 8's Movie still needs GIF. Use only variants advertised by this emote.
      */
-    private static String pickBestFile(JSONArray files, boolean animated) {
+    static String pickBestFile(JSONArray files, boolean animated, int sdk) {
         if (files == null || files.length() == 0) {
             return null;
         }
-        String[] sizes = {EmoteSettings.getQuality() + "x", "2x", "1x"};
-        String[] formats = animated ? new String[]{"GIF", "WEBP", "PNG"} : new String[]{"WEBP", "PNG"};
+        String[] sizes = {EmoteSettings.getQuality() + "x", "2x", "1x", "3x", "4x"};
+        String[] formats = !animated ? new String[]{"WEBP", "PNG"}
+                : sdk >= 28 ? new String[]{"WEBP", "GIF", "PNG"} : new String[]{"GIF", "WEBP", "PNG"};
         for (String format : formats) {
             for (String size : sizes) {
                 for (int i = 0; i < files.length(); i++) {
                     JSONObject file = files.optJSONObject(i);
                     String name = file == null ? null : file.optString("name", null);
-                    if (name != null && name.startsWith(size) && format.equalsIgnoreCase(file.optString("format", ""))) {
+                    if (name != null && name.startsWith(size + ".") && format.equalsIgnoreCase(file.optString("format", ""))) {
                         return name;
                     }
                 }

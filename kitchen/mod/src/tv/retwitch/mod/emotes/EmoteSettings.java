@@ -128,9 +128,9 @@ public final class EmoteSettings {
         return Math.min(getQuality(), 3) + ".0";
     }
 
-    /** BTTV images as WEBP instead of the original GIF/PNG. Default off. */
+    /** Prefer WebP on Android 9+ unless the viewer explicitly chose the original GIF/PNG. */
     public static boolean isBttvWebpEnabled() {
-        return getBool(KEY_BTTV_WEBP, false);
+        return getBool(KEY_BTTV_WEBP, android.os.Build.VERSION.SDK_INT >= 28);
     }
 
     public static void setBttvWebpEnabled(Context context, boolean value) {

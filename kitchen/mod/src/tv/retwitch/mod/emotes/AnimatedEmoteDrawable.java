@@ -7,9 +7,15 @@ import android.graphics.drawable.Animatable;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Spanned;
 import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+import tv.retwitch.mod.CrashReporter;
 
 /**
  * Wraps a decoded, {@link Animatable} emote {@link Drawable} so it can be
@@ -67,6 +73,32 @@ final class AnimatedEmoteDrawable extends Drawable implements Drawable.Callback 
         textView.invalidate();
     }
 
+    // One cached animated badge can occur in many rows. Only the main thread touches this map.
+    private volatile WeakHashMap<TextView, RteBadgeSpan> badgeHosts;
+
+    void attachBadge(TextView view, RteBadgeSpan span) {
+        if (badgeHosts == null) badgeHosts = new WeakHashMap<>();
+        badgeHosts.put(view, span);
+    }
+
+    private void invalidateBadges() {
+        try {
+            Iterator<Map.Entry<TextView, RteBadgeSpan>> it = badgeHosts.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<TextView, RteBadgeSpan> entry = it.next();
+                TextView view = entry.getKey();
+                CharSequence text = view != null ? view.getText() : null;
+                if (!(text instanceof Spanned) || ((Spanned) text).getSpanStart(entry.getValue()) < 0) {
+                    it.remove(); // RecyclerView bound a different message to this row.
+                } else if (view.isAttachedToWindow()) {
+                    view.invalidate();
+                }
+            }
+        } catch (Throwable t) {
+            CrashReporter.report("RTEBadges", "invalidate badges", t);
+        }
+    }
+
     private TextView currentHost() {
         WeakReference<TextView> ref = host;
         return ref != null ? ref.get() : null;
@@ -110,8 +142,10 @@ final class AnimatedEmoteDrawable extends Drawable implements Drawable.Callback 
     @Override
     public void invalidateDrawable(Drawable who) {
         TextView view = currentHost();
-        if (view != null) {
-            view.invalidate();
+        if (view != null) view.invalidate();
+        if (badgeHosts != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) invalidateBadges();
+            else MAIN_HANDLER.post(this::invalidateBadges);
         }
     }
 

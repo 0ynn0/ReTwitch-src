@@ -44,7 +44,7 @@ public final class TwitchAuth {
             "username", "user_name", "userName", "login", "display_name", "displayName",
     };
 
-    static void watchAccount(SharedPreferences.OnSharedPreferenceChangeListener listener) {
+    public static void watchAccount(SharedPreferences.OnSharedPreferenceChangeListener listener) {
         AppContext.get().getSharedPreferences(TWITCH_USER_PREFS, Context.MODE_PRIVATE)
                 .registerOnSharedPreferenceChangeListener(listener);
     }
@@ -199,7 +199,7 @@ public final class TwitchAuth {
         return "";
     }
 
-    private static boolean isDigits(String s) {
+    public static boolean isDigits(String s) {
         if (s == null) {
             return false;
         }

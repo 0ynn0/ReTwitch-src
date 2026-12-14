@@ -56,7 +56,7 @@ public final class ChatSettings {
     }
 
     /**
-     * Whether chat messages that @mention the logged-in user get a highlighted
+     * Whether chat messages that mention the logged-in user get a highlighted
      * background (see {@link tv.retwitch.mod.emotes.MentionHighlighter}).
      * Default on.
      */
@@ -69,7 +69,7 @@ public final class ChatSettings {
     }
 
     /**
-     * Whether a new chat message that @mentions the logged-in user buzzes the
+     * Whether a new chat message that mentions the logged-in user buzzes the
      * device (see {@link tv.retwitch.mod.emotes.MentionHighlighter}). Default on.
      */
     public static boolean isMentionVibrateEnabled() {

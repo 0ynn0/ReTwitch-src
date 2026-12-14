@@ -57,10 +57,7 @@ import tv.retwitch.mod.AppContext;
  * ranging from a hard crash to a silent, permanent decode hang. Plain
  * platform classes can't have that problem -- there's only ever one
  * {@code android.graphics.ImageDecoder} in the whole process.
- * {@link SevenTvClient} still explicitly prefers the GIF file variant for
- * animated 7TV emotes -- not needed for the ImageDecoder path anymore,
- * but it's what keeps animation working on the API 26/27 {@link Movie}
- * fallback too, which only understands GIF.
+ * {@link SevenTvClient} prefers animated WebP on API 28+, GIF for {@link Movie} on 26/27.
  *
  * {@link #getIfReady} stays a synchronous, non-blocking map read safe to
  * call from the chat render path; a message whose emote image hasn't
@@ -131,42 +128,56 @@ final class EmoteImageCache {
         cache.clear();
         previewCache.clear();
         failedPreviews.clear();
+        badgeFailures.evictAll();
         Log.i(TAG, "image cache cleared (manual reset)");
     }
 
     /** Non-blocking; kicks off a background fetch+decode if this URL isn't already cached/in flight. */
     static Drawable getIfReady(final String url) {
-        return getIfReady(url, EmoteSettings.getEmoteSizeDp(), 0, true, false);
+        return getIfReady(url, EmoteSettings.getEmoteSizeDp(), 0, true, Kind.EMOTE);
     }
+
+    private enum Kind { EMOTE, PREVIEW, BADGE }
+
+    /** RTE serves versioned images directly. Do not wait on an emote proxy probe or use the emote size. */
+    static Drawable getBadgeIfReady(String url) {
+        return getIfReady(url, 18, 18, false, Kind.BADGE);
+    }
+
+    private static final android.util.LruCache<String, Integer> badgeFailures = new android.util.LruCache<>(128);
 
     /**
      * Same as {@link #getIfReady(String)} for a link preview: decoded
      * {@code heightDp} tall, scaled down to fit {@code maxWidthDp}.
      */
     static Drawable getPreviewIfReady(String url, int heightDp, int maxWidthDp, boolean proxy) {
-        return getIfReady(url, heightDp, maxWidthDp, proxy, true);
+        return getIfReady(url, heightDp, maxWidthDp, proxy, Kind.PREVIEW);
     }
 
     private static Drawable getIfReady(final String url, final int heightDp, final int maxWidthDp,
-            final boolean proxy, final boolean preview) {
+            final boolean proxy, final Kind kind) {
         if (url == null) {
             return null;
         }
+        final boolean preview = kind == Kind.PREVIEW;
+        final boolean badge = kind == Kind.BADGE;
+        final String key = badge ? "badge:" + url : url;
         final Map<String, Drawable> target = preview ? previewCache : cache;
-        Drawable cached = target.get(url);
+        Drawable cached = target.get(key);
         if (cached != null || (preview && failedPreviews.contains(url))) {
             return cached;
         }
-        final String pendingKey = preview ? "preview:" + url : url;
+        final String pendingKey = preview ? "preview:" + url : key;
         if (pending.putIfAbsent(pendingKey, Boolean.TRUE) == null) {
             EXECUTOR.execute(new Runnable() {
                 @Override
                 public void run() {
                     try {
-                        Drawable drawable = fetchAndDecode(url, heightDp, maxWidthDp, proxy, preview);
+                        Drawable drawable = fetchAndDecode(url, heightDp, maxWidthDp, proxy, kind);
                         if (drawable != null) {
                             // LRU map evicts its own eldest entry on overflow.
-                            target.put(url, drawable);
+                            target.put(key, drawable);
+                            if (badge) badgeFailures.remove(key);
                             // A message that rendered as plain text because
                             // this image wasn't ready yet can now show it --
                             // re-inject over the currently-bound chat rows.
@@ -178,12 +189,35 @@ final class EmoteImageCache {
                         Log.e(TAG, "fetch worker crashed for: " + url, t);
                         CrashReporter.report(TAG, "fetch worker crashed for: " + url, t);
                     } finally {
-                        pending.remove(pendingKey);
+                        if (badge && !target.containsKey(key)) {
+                            retryBadge(key);
+                        } else {
+                            pending.remove(pendingKey);
+                        }
                     }
                 }
             });
         }
         return null;
+    }
+
+    // Keep the URL pending across the backoff. Only a row still using it can start the next download.
+    private static void retryBadge(String key) {
+        try {
+            Integer prior = badgeFailures.get(key);
+            int failures = prior == null ? 1 : prior + 1;
+            badgeFailures.put(key, failures);
+            long delay = RteBadgeStore.retryMs(failures);
+            tv.retwitch.mod.ads.VaftLog.log("RTE badge image failed, retry in " + delay / 1000 + "s");
+            if (new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                pending.remove(key);
+                EmoteChatHook.requestRefresh();
+            }, delay)) return;
+        } catch (Throwable t) {
+            Log.w(TAG, "badge retry failed", t);
+            CrashReporter.report(TAG, "badge retry failed", t);
+        }
+        pending.remove(key);
     }
 
     /** Delivered a freshly decoded large drawable (or {@code null} on failure), always on the main thread. */
@@ -262,7 +296,7 @@ final class EmoteImageCache {
         }
     }
 
-    private static Drawable fetchAndDecode(String url, int heightDp, int maxWidthDp, boolean proxy, boolean preview) {
+    private static Drawable fetchAndDecode(String url, int heightDp, int maxWidthDp, boolean proxy, Kind kind) {
         Context context = AppContext.get();
         if (context == null) {
             Log.w(TAG, "no Application context yet, skipping: " + url);
@@ -279,7 +313,9 @@ final class EmoteImageCache {
         }
         long start = System.currentTimeMillis();
         try {
-            byte[] bytes = preview ? fetchBytes(finalUrl) : fetchEmote(url, finalUrl);
+            // An interrupted or invalid image may already be in the long-lived HTTP cache.
+            byte[] bytes = kind == Kind.EMOTE ? fetchEmote(url, finalUrl)
+                    : fetchBytes(finalUrl, kind == Kind.BADGE && badgeFailures.get("badge:" + url) != null);
 
             float density = context.getResources().getDisplayMetrics().density;
             int targetHeight = Math.max(1, Math.round(heightDp * density));
@@ -341,8 +377,13 @@ final class EmoteImageCache {
     }
 
     private static byte[] fetchBytes(String finalUrl) throws IOException {
-        Request request = new Request.Builder().url(finalUrl).header("User-Agent", BROWSER_USER_AGENT).build();
-        Response response = EmoteHttp.sharedClient().newCall(request).execute();
+        return fetchBytes(finalUrl, false);
+    }
+
+    private static byte[] fetchBytes(String finalUrl, boolean retry) throws IOException {
+        Request.Builder request = new Request.Builder().url(finalUrl).header("User-Agent", BROWSER_USER_AGENT);
+        if (retry) request.header("Cache-Control", "no-cache");
+        Response response = EmoteHttp.sharedClient().newCall(request.build()).execute();
         try {
             if (!response.isSuccessful()) {
                 throw new EmoteHttp.HttpError(response.code(), finalUrl);

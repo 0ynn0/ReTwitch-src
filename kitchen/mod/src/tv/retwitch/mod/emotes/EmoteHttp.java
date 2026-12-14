@@ -202,7 +202,7 @@ final class EmoteHttp {
         public Response intercept(Chain chain) throws IOException {
             Response response = chain.proceed(chain.request());
             String contentType = response.header("Content-Type");
-            if (contentType == null || !contentType.startsWith("image/")) {
+            if (!response.isSuccessful() || contentType == null || !contentType.startsWith("image/")) {
                 return response;
             }
             return response.newBuilder()

@@ -655,7 +655,7 @@ public final class SettingsHook {
     private static void chatMentionsPage(SettingsScreen s) {
         final Context c = s.context;
         s.stage(SettingsPreview.CHAT, SettingsPreview.C_HIGHLIGHT, SettingsHook::syncMentions);
-        s.group(t("Подсветка", "Highlight"), t("Сообщения с вашим @ником", "Messages with your @nick"),
+        s.group(t("Подсветка", "Highlight"), t("Сообщения с вашим ником", "Messages with your nick"),
                 ChatSettings.isMentionHighlightEnabled(), false, on -> ChatSettings.setMentionHighlightEnabled(c, on),
                 () -> s.strip(t("Цвет", "Colour"), null, Strings.mentionColorLabels(), ChatSettings.getMentionColorIndex(), false,
                         i -> ChatSettings.setMentionColorIndex(c, i)));
@@ -674,6 +674,7 @@ public final class SettingsHook {
                             Math.max(0, indexOf(volumes, ChatSettings.getMentionSoundVolume())), false,
                             i -> ChatSettings.setMentionSoundVolume(c, volumes[i]));
                 });
+        s.toggle(Toggles.BARE_MENTIONS);
         s.toggle(Toggles.REPLY_ALERTS);
         String words = ChatSettings.getHighlightWords();
         s.action(t("Свои слова и ники", "Your own words and nicks"), words.isEmpty() ? Strings.noneLabel() : words,
@@ -910,7 +911,8 @@ public final class SettingsHook {
         final Context c = s.context;
         s.section(t("Страница канала", "Channel page"));
         s.markNew("0.5.27-beta").choice(t("Вид страницы канала", "Channel page type"),
-                new String[]{t("Как решит Twitch", "As Twitch decides"), t("Нативная", "Native"), "React Native"},
+                new String[]{Toggles.on(Toggles.NATIVE_SCREENS) ? t("По умолчанию (нативная)", "Default (native)")
+                        : t("Как решит Twitch", "As Twitch decides"), t("Нативная", "Native"), "React Native"},
                 LandingSettings.getChannelPageMode(), true, i -> LandingSettings.setChannelPageMode(c, i));
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             s.section(t("Цвета", "Colours"));

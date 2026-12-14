@@ -7,6 +7,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.util.getReference
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -138,20 +139,22 @@ val retwitchEmoteChatPatch = bytecodePatch(
             """.trimIndent(),
         )
 
+        // The instance method receives (Context, messageId, sender Tuid, tokens, ...).
+        // Capture the id at entry, before an optimised build can reuse the parameter.
+        check(!AccessFlags.STATIC.isSet(bodyMethod.accessFlags) &&
+            bodyMethod.parameterTypes.take(3).map(Any::toString) ==
+                listOf("Landroid/content/Context;", "Ljava/lang/String;", "Ltv/twitch/android/models/Tuid;")) {
+            "Unexpected chat body signature for messageId"
+        }
         bodyMethod.addInstructions(
             0,
             """
-                invoke-static {}, Ltv/retwitch/mod/emotes/MentionHighlighter;->beginMessage()V
+                invoke-static/range {p2 .. p2}, Ltv/retwitch/mod/emotes/MentionHighlighter;->beginMessage(Ljava/lang/String;)V
             """.trimIndent(),
         )
 
-        // RTE chat badges: hand Twitch our own badge model so it renders the
-        // badge natively (its own image loader, native size) instead of us
-        // overlaying a hand-sized ImageSpan. createChatMessageSpanGroup takes
-        // the badge list and sender model as adjacent params (p2 = badges,
-        // p3 = sender) and renders each badge from a URL on the model. We
-        // append our badge at the method's entry and write the augmented list
-        // back into the badges register.
+        // Save the sender for the body, badges and name. Other clients' badges use Twitch's
+        // native list. RTE uses the group's badge text below for animated and late badges.
         // createChatMessageSpanGroup lives in the body builder's class: the
         // static (owner, Context, badges List, sender, ...) method whose sender
         // param is one of the body builder's own parameter types. Found
@@ -172,9 +175,8 @@ val retwitchEmoteChatPatch = bytecodePatch(
             """.trimIndent(),
         )
 
-        // RTE nick paints: the span group's constructor (31.8.0 wa6.<init>, p3 = sender span
-        // "name: ") draws the name with the sender's paint; the sender id was handed over by
-        // injectBadges at the entry of the same build. Optional.
+        // The group constructor takes the assembled badge text (p2) and sender (p3).
+        // Both belong to the sender recorded at the entry of this build. Optional.
         try {
             val groupCtor = mutableClassDefBy(chatLineSpanGroupFingerprint.classDef.type).methods.single {
                 it.name == "<init>" && it.parameterTypes.size == 6 &&
@@ -183,6 +185,8 @@ val retwitchEmoteChatPatch = bytecodePatch(
             groupCtor.addInstructions(
                 0,
                 """
+                    invoke-static/range {p2 .. p2}, Ltv/retwitch/mod/emotes/ChatCosmetics;->appendRteBadges(Ljava/lang/CharSequence;)Ljava/lang/CharSequence;
+                    move-result-object p2
                     invoke-static/range {p3 .. p3}, Ltv/retwitch/mod/emotes/ChatCosmetics;->paintName(Ljava/lang/CharSequence;)Ljava/lang/CharSequence;
                     move-result-object p3
                     invoke-static/range {p3 .. p5}, Ltv/retwitch/mod/emotes/ChatDecor;->onSpanGroup(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/CharSequence;
@@ -190,7 +194,7 @@ val retwitchEmoteChatPatch = bytecodePatch(
                 """.trimIndent(),
             )
         } catch (e: Exception) {
-            println("[ReTwitch] nick paints skipped: $e")
+            println("[ReTwitch] RTE badges and nick paints skipped: $e")
         }
 
         // Static method `f(Context, Spanned, TextView): List` -- p0 is the
@@ -207,9 +211,9 @@ val retwitchEmoteChatPatch = bytecodePatch(
         )
 
         // Channel-points reward rows (31.8.0 je2.z(Context, LiveChatMessage, ...,
-        // StringResource, ..., RewardPricingType, Long)) build their body through
-        // the span-group builder directly, skipping the body hook above: route
-        // the body (wa6.a() -> SpannedString) and the message through
+        // StringResource, ..., RewardPricingType, Long)) also need a giant-emote
+        // pass after the span group has joined the name and body. Route
+        // this full row (wa6.a() -> SpannedString) and the message through
         // EmoteChatHook.injectRewardMessage. Optional: skipped if not found.
         try {
             val rewardRow = run {

@@ -82,6 +82,10 @@ public final class ExperimentHook {
 
     /** Twitch flags a fix keeps at a value unless the user overrode them; read when Twitch evaluates the flag. */
     private static Object pinned(String key) {
+        // Unlike the profile flag, the category router reads the shared evaluator's StateFlow.
+        if ("android-ultralight-browse-category".equals(key) && Toggles.on(Toggles.NATIVE_SCREENS)) {
+            return Boolean.FALSE;
+        }
         return "Android-Media3-Session".equals(key) && Toggles.on(Toggles.NOTIFICATION_SEEK) ? Boolean.FALSE : null;
     }
 
