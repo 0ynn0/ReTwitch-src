@@ -6,7 +6,9 @@ import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.resourcePatch
 import app.morphe.patcher.util.smali.ExternalLabel
+import app.morphe.util.findElementByAttributeValueOrThrow
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
@@ -19,6 +21,25 @@ import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 
 private const val BRIDGE = "Ltv/retwitch/mod/emotes/EmotePickerBridge;"
+
+// Twitch's app:fitCenter makes Glide require a bitmap transformation. Animated WebP
+// decodes to AnimatedImageDrawable, which cannot be converted to a bitmap. Leave
+// sizing to the ImageView's default FIT_CENTER, as in the autocomplete dropdown.
+private val pickerEmoteImages = resourcePatch {
+    execute {
+        try {
+            document("res/layout/emote_picker_emote_item.xml").use { doc ->
+                val icon = doc.documentElement.childNodes.findElementByAttributeValueOrThrow("android:id", "@id/emote_icon")
+                val attrs = icon.attributes
+                val fit = (0 until attrs.length).map { attrs.item(it).nodeName }.single { it.endsWith(":fitCenter") }
+                icon.removeAttribute(fit)
+            }
+            println("[ReTwitch] emote picker: removed required bitmap transformation")
+        } catch (e: Exception) {
+            println("[ReTwitch] emote picker image fix skipped: $e")
+        }
+    }
+}
 
 /**
  * Adds 7TV/BTTV/FFZ sections to Twitch's native emote picker (Twitch 31.x).
@@ -41,7 +62,7 @@ val retwitchEmotePickerPatch = bytecodePatch(
 ) {
     compatibleWith(twitchCompatibility)
 
-    dependsOn(retwitchExtensionPatch)
+    dependsOn(retwitchExtensionPatch, pickerEmoteImages)
 
     execute {
         try {

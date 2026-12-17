@@ -13,6 +13,9 @@ import android.text.TextUtils;
 public final class Changelog {
 
     private static final String[][] ENTRIES = {
+            {"0.5.65-beta",
+                    "В панели смайлов вместо пустых ячеек снова видны анимированные смайлы 7TV и BTTV",
+                    "Animated 7TV and BTTV emotes now appear in the emote picker again instead of blank cells"},
             {"0.5.64-beta",
                     "Страницы каналов и категорий теперь по умолчанию нативные. В офлайн-чате снова работают сторонние смайлы и значки. Настройка в разделе «Исправления»\n"
                             + "После сбоя сети значки RTE догружаются даже в уже показанных сообщениях. На Android 9 и новее значки в чате сохраняют анимацию\n"
