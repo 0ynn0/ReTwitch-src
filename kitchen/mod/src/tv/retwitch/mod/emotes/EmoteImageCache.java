@@ -98,7 +98,13 @@ final class EmoteImageCache {
                     return size() > MAX_ENTRIES;
                 }
             });
-    private static final Map<String, Boolean> pending = new ConcurrentHashMap<>();
+    // One entry per in-flight request. Normally TRUE, or the VAFT trace for that same request.
+    private static final Map<String, Object> pending = new ConcurrentHashMap<>();
+
+    private static EmoteLog.Image pendingTrace(String key) {
+        Object value = pending.get(key);
+        return value instanceof EmoteLog.Image ? (EmoteLog.Image) value : null;
+    }
     /**
      * Link-preview images ({@link LinkPreview}) are ~100x bigger than an emote,
      * so they get their own small LRU instead of crowding the emote cache.
@@ -137,6 +143,10 @@ final class EmoteImageCache {
         return getIfReady(url, EmoteSettings.getEmoteSizeDp(), 0, true, Kind.EMOTE);
     }
 
+    static Drawable getEmoteIfReady(Emote emote) {
+        return getIfReady(emote.imageUrl, EmoteSettings.getEmoteSizeDp(), 0, true, Kind.EMOTE, emote.source);
+    }
+
     private enum Kind { EMOTE, PREVIEW, BADGE }
 
     /** RTE serves versioned images directly. Do not wait on an emote proxy probe or use the emote size. */
@@ -154,8 +164,12 @@ final class EmoteImageCache {
         return getIfReady(url, heightDp, maxWidthDp, proxy, Kind.PREVIEW);
     }
 
+    private static Drawable getIfReady(String url, int heightDp, int maxWidthDp, boolean proxy, Kind kind) {
+        return getIfReady(url, heightDp, maxWidthDp, proxy, kind, null);
+    }
+
     private static Drawable getIfReady(final String url, final int heightDp, final int maxWidthDp,
-            final boolean proxy, final Kind kind) {
+            final boolean proxy, final Kind kind, EmoteSource source) {
         if (url == null) {
             return null;
         }
@@ -165,15 +179,19 @@ final class EmoteImageCache {
         final Map<String, Drawable> target = preview ? previewCache : cache;
         Drawable cached = target.get(key);
         if (cached != null || (preview && failedPreviews.contains(url))) {
+            if (source != null && source != EmoteSource.TWITCH) EmoteLog.count(EmoteLog.Event.memory);
             return cached;
         }
         final String pendingKey = preview ? "preview:" + url : key;
         if (pending.putIfAbsent(pendingKey, Boolean.TRUE) == null) {
+            EmoteLog.Image request = EmoteLog.queued(source);
+            if (request != null) pending.put(pendingKey, request);
             EXECUTOR.execute(new Runnable() {
                 @Override
                 public void run() {
+                    Drawable drawable = null;
                     try {
-                        Drawable drawable = fetchAndDecode(url, heightDp, maxWidthDp, proxy, kind);
+                        drawable = fetchAndDecode(url, heightDp, maxWidthDp, proxy, kind);
                         if (drawable != null) {
                             // LRU map evicts its own eldest entry on overflow.
                             target.put(key, drawable);
@@ -186,17 +204,23 @@ final class EmoteImageCache {
                             failedPreviews.add(url);
                         }
                     } catch (Throwable t) {
+                        if (kind == Kind.EMOTE && pendingTrace(url) != null) EmoteLog.error("image.worker", t);
                         Log.e(TAG, "fetch worker crashed for: " + url, t);
                         CrashReporter.report(TAG, "fetch worker crashed for: " + url, t);
                     } finally {
                         if (badge && !target.containsKey(key)) {
                             retryBadge(key);
                         } else {
-                            pending.remove(pendingKey);
+                            Object request = pending.remove(pendingKey);
+                            if (request instanceof EmoteLog.Image) {
+                                ((EmoteLog.Image) request).finish(drawable != null, drawable instanceof AnimatedEmoteDrawable);
+                            }
                         }
                     }
                 }
             });
+        } else if (source != null && source != EmoteSource.TWITCH) {
+            EmoteLog.count(EmoteLog.Event.pending);
         }
         return null;
     }
@@ -297,8 +321,10 @@ final class EmoteImageCache {
     }
 
     private static Drawable fetchAndDecode(String url, int heightDp, int maxWidthDp, boolean proxy, Kind kind) {
+        EmoteLog.Image trace = kind == Kind.EMOTE ? pendingTrace(url) : null;
         Context context = AppContext.get();
         if (context == null) {
+            if (trace != null) EmoteLog.error("image.context", null);
             Log.w(TAG, "no Application context yet, skipping: " + url);
             return null;
         }
@@ -316,6 +342,7 @@ final class EmoteImageCache {
             // An interrupted or invalid image may already be in the long-lived HTTP cache.
             byte[] bytes = kind == Kind.EMOTE ? fetchEmote(url, finalUrl)
                     : fetchBytes(finalUrl, kind == Kind.BADGE && badgeFailures.get("badge:" + url) != null);
+            if (trace != null) trace.received(bytes);
 
             float density = context.getResources().getDisplayMetrics().density;
             int targetHeight = Math.max(1, Math.round(heightDp * density));
@@ -349,6 +376,7 @@ final class EmoteImageCache {
                     + ", " + elapsed + "ms): " + finalUrl);
             return drawable;
         } catch (Throwable t) {
+            if (trace != null) trace.failed(t, false);
             Log.w(TAG, "image load failed (" + (System.currentTimeMillis() - start) + "ms): " + finalUrl, t);
             if (!(t instanceof IOException)) { // timeouts and refused hosts are the network, not a bug
                 CrashReporter.report(TAG, "image load failed (" + (System.currentTimeMillis() - start) + "ms): " + finalUrl, t);
@@ -364,15 +392,21 @@ final class EmoteImageCache {
 
     /** A proxy may die after the sets load. Only retry transport/5xx failures of proxied emotes, once. */
     private static byte[] fetchEmote(String url, String finalUrl) throws IOException {
+        EmoteLog.Image trace = pendingTrace(url);
+        if (trace != null) trace.request(url, finalUrl);
         try {
-            return fetchBytes(finalUrl);
+            return fetchBytes(finalUrl, false, trace);
         } catch (IOException e) {
             if (url.equals(finalUrl) || !EmoteHttp.retryImage(e)) throw e;
             EmoteProxy.reportFailure(finalUrl);
             EmoteProxy.ensureResolved();
             String next = EmoteProxy.wrap(url);
             if (finalUrl.equals(next)) throw e;
-            return fetchBytes(next);
+            if (trace != null) {
+                trace.failed(e, true);
+                trace.request(url, next);
+            }
+            return fetchBytes(next, false, trace);
         }
     }
 
@@ -381,10 +415,15 @@ final class EmoteImageCache {
     }
 
     private static byte[] fetchBytes(String finalUrl, boolean retry) throws IOException {
+        return fetchBytes(finalUrl, retry, null);
+    }
+
+    private static byte[] fetchBytes(String finalUrl, boolean retry, EmoteLog.Image trace) throws IOException {
         Request.Builder request = new Request.Builder().url(finalUrl).header("User-Agent", BROWSER_USER_AGENT);
         if (retry) request.header("Cache-Control", "no-cache");
         Response response = EmoteHttp.sharedClient().newCall(request.build()).execute();
         try {
+            if (trace != null) trace.disk = response.cacheResponse() != null && response.networkResponse() == null;
             if (!response.isSuccessful()) {
                 throw new EmoteHttp.HttpError(response.code(), finalUrl);
             }

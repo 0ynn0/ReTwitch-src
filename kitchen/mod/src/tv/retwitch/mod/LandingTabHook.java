@@ -43,6 +43,11 @@ public final class LandingTabHook {
     /** The launcher forwards to the viewer. Deep links, notifications and restored tasks keep their own routes. */
     static void activityCreated(Activity activity, Bundle saved) {
         try {
+            if ("tv.twitch.android.app.core.LandingActivity".equals(activity.getClass().getName())
+                    && activity.getIntent() != null && Intent.ACTION_VIEW.equals(activity.getIntent().getAction())) {
+                // No incoming URI or query parameters in the diagnostics file.
+                tv.retwitch.mod.ads.VaftLog.log("profile link firstActivity=" + firstActivity + " restored=" + (saved != null));
+            }
             if (!firstActivity) {
                 if (saved != null || !VIEWER.equals(activity.getClass().getName())) pendingSlot = -1;
                 return;

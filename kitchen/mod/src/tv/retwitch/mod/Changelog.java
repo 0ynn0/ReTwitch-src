@@ -13,6 +13,11 @@ import android.text.TextUtils;
 public final class Changelog {
 
     private static final String[][] ENTRIES = {
+            {"0.5.66-beta",
+                    "Если при переходе по ссылке не удаётся прочитать настройки, ReTwitch открывает нативную страницу канала. В её офлайн-чате работают сторонние смайлы.\n"
+                            + "В «Диагностика» > «Лог блокировки рекламы» теперь можно отследить смену каналов, выбор вида страницы, загрузку и отрисовку смайлов.",
+                    "If ReTwitch can't read your settings when you open a channel link, it opens the native channel page. Its offline chat supports third-party emotes.\n"
+                            + "The log under Diagnostics > Ad blocking log now tracks channel switches, which channel page opens, and how emotes load and render."},
             {"0.5.65-beta",
                     "В панели смайлов вместо пустых ячеек снова видны анимированные смайлы 7TV и BTTV",
                     "Animated 7TV and BTTV emotes now appear in the emote picker again instead of blank cells"},

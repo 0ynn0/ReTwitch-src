@@ -3,7 +3,9 @@ package tv.retwitch.mod;
 import android.os.SystemClock;
 import android.util.Log;
 
+import tv.retwitch.mod.ads.VaftLog;
 import tv.retwitch.mod.emotes.EmoteCache;
+import tv.retwitch.mod.emotes.EmoteLog;
 
 /**
  * Tracks the Twitch channel the user is currently watching, purely to feed
@@ -70,13 +72,14 @@ public final class ChannelTracker {
                 return;
             }
             String id = Integer.toString(channelId);
-            boolean changed = !id.equals(currentChannelId);
+            String previous = currentChannelId;
+            boolean changed = !id.equals(previous);
             if (changed) {
-                tv.retwitch.mod.ads.VaftLog.log("chat channel from " + source + ": " + currentChannelId + " -> " + id);
-                Log.i(TAG, "channel switched: " + currentChannelId + " -> " + id);
+                Log.i(TAG, "channel switched: " + previous + " -> " + id);
                 currentChannelId = id;
                 lastChannelOpenAt = SystemClock.elapsedRealtime();
             }
+            traceChannel(previous, id, source, changed);
             // Always (re)kick the fetch even when the id is unchanged: VOD
             // reopen, prepareForVod racing ahead of the first chat bind, or a
             // cache entry that aged out while we were on another screen all
@@ -88,9 +91,31 @@ public final class ChannelTracker {
             JailChat.sync();
             ChatBan.sync();
         } catch (Throwable t) {
+            EmoteLog.error("tracker.id", t);
             Log.w(TAG, "noteChannelId failed", t);
             CrashReporter.report(TAG, "noteChannelId failed", t);
         }
+    }
+
+    private static void traceChannel(String previous, String id, String source, boolean changed) {
+        try {
+            if (!VaftLog.isOn()) return;
+            EmoteLog.channel(id, changed);
+            if (changed) {
+                VaftLog.log("chat channel from " + source + ": " + previous + " -> " + id
+                        + " login=" + logLogin(id) + " previousLogin=" + logLogin(previous)
+                        + " mode=" + playerMode + " theatre=" + theatreChannelId + " under=" + underChannelId
+                        + " " + EmoteCache.diagnostics(id));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "channel diagnostics failed", t);
+            CrashReporter.report(TAG, "channel diagnostics failed", t);
+        }
+    }
+
+    private static String logLogin(String id) {
+        String login = loginOf(id);
+        return login != null && login.matches("[a-z0-9_]{1,32}") ? login : "-";
     }
 
     /**
@@ -122,6 +147,7 @@ public final class ChannelTracker {
             }
             noteChannelId(channelId, "broadcaster");
         } catch (Throwable t) {
+            EmoteLog.error("tracker.broadcaster", t);
             Log.w(TAG, "noteChannel failed", t);
             CrashReporter.report(TAG, "noteChannel failed", t);
         }
@@ -132,9 +158,10 @@ public final class ChannelTracker {
         try {
             if (tuid != null) {
                 int id = Integer.parseInt(tuid.toString());
-                if (id > 0) EmoteCache.ensureChannelLoaded(Integer.toString(id));
+                if (id > 0) EmoteCache.ensureChannelLoaded(Integer.toString(id), "prefetch");
             }
         } catch (Throwable t) {
+            EmoteLog.error("tracker.prefetch", t);
             Log.w(TAG, "noteChannelTuid failed", t);
             CrashReporter.report(TAG, "noteChannelTuid failed", t);
         }
@@ -188,10 +215,14 @@ public final class ChannelTracker {
                 underChannelId = currentChannelId;
                 back = theatreChannelId;
             }
+            VaftLog.log("chat mini-player " + from.name() + " -> " + to.name()
+                    + " active=" + currentChannelId + " theatre=" + theatreChannelId
+                    + " under=" + underChannelId + " restore=" + back);
             if (back != null && !back.equals(currentChannelId)) {
                 noteChannelId(Integer.parseInt(back), "mini-player");
             }
         } catch (Throwable t) {
+            EmoteLog.error("tracker.mode", t);
             Log.w(TAG, "onPlayerMode failed", t);
             CrashReporter.report(TAG, "onPlayerMode failed", t);
         }
@@ -208,9 +239,12 @@ public final class ChannelTracker {
             String next = text != null && text.startsWith("v") ? text.substring(1) : text;
             if (!java.util.Objects.equals(next, currentVodId)) {
                 currentVodId = next;
+                VaftLog.log("chat VOD channel=" + currentChannelId + " vod="
+                        + (next != null && next.matches("[0-9]{1,20}") ? next : "-"));
                 VodChapters.onVodChanged(next);
             }
         } catch (Throwable t) {
+            EmoteLog.error("tracker.vod", t);
             Log.w(TAG, "noteVod failed", t);
             CrashReporter.report(TAG, "noteVod failed", t);
         }

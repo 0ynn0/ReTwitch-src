@@ -19,14 +19,15 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 
 import tv.retwitch.mod.AppContext;
 import tv.retwitch.mod.BuildInfo;
 import tv.retwitch.mod.CrashReporter;
 import tv.retwitch.mod.Toggles;
+import tv.retwitch.mod.emotes.EmoteLog;
 
 /**
  * Detailed VAFT log in a text file in Downloads, for freeze reports (toggle
@@ -40,7 +41,7 @@ public final class VaftLog {
 
     private static final String TAG = "RTVaftLog";
 
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor(new ThreadFactory() {
+    private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable r) {
             Thread t = new Thread(r, "RTVaftLog");
@@ -141,6 +142,7 @@ public final class VaftLog {
         String name = fileName;
         final Writer current = writer;
         if (current != null) {
+            EmoteLog.stop();
             log("log stopped");
             writer = null;
             fileName = null;
@@ -165,6 +167,7 @@ public final class VaftLog {
             fileName = name;
             log("log started: ReTwitch " + BuildInfo.VERSION_NAME + ", Android " + Build.VERSION.RELEASE
                     + " (SDK " + Build.VERSION.SDK_INT + "), " + Build.MANUFACTURER + " " + Build.MODEL);
+            EmoteLog.start(IO);
         } catch (Throwable t) {
             Log.w(TAG, "could not create the log file", t);
             CrashReporter.report(TAG, "could not create the log file", t);

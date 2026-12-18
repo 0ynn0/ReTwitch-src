@@ -153,6 +153,7 @@ public final class UiHider {
             if (installed || application == null) {
                 return;
             }
+            AppContext.attach(application);
             installed = true;
             SystemPalette.install(application);
             UiStallLog.startIfEnabled(application);
@@ -797,11 +798,22 @@ public final class UiHider {
      */
     public static boolean channelPageRn(boolean twitch) {
         try {
-            return useRnPage(twitch, LandingSettings.getChannelPageMode(), Toggles.on(Toggles.NATIVE_SCREENS));
+            // The profile experiment may already be true when the launch intent is handled.
+            // If settings aren't available, keep the same native default as a fresh install.
+            Context context = AppContext.get();
+            if (context == null) return false;
+            int mode = LandingSettings.getChannelPageMode();
+            Toggles.Toggle fix = Toggles.NATIVE_SCREENS;
+            boolean nativeDefault = mode == 0 && Toggles.prefs(context).getBoolean(fix.key, fix.defaultOn);
+            boolean rn = useRnPage(twitch, mode, nativeDefault);
+            tv.retwitch.mod.ads.VaftLog.log("profile route twitchRn=" + twitch + " mode=" + mode
+                    + " nativeDefaultApplied=" + nativeDefault + " result=" + (rn ? "rn" : "native"));
+            return rn;
         } catch (Throwable t) {
             Log.w(TAG, "channel page choice failed", t);
             CrashReporter.report(TAG, "channel page choice failed", t);
-            return twitch;
+            tv.retwitch.mod.ads.VaftLog.log("profile route result=native settingsError=" + t.getClass().getSimpleName());
+            return false;
         }
     }
 

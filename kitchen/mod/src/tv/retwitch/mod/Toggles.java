@@ -1166,8 +1166,8 @@ public final class Toggles {
 
     /** Diagnostics: the detailed VAFT log file (ads/VaftLog), for freeze reports. */
     public static final Toggle VAFT_LOG = new Toggle("vaft_log", "Лог блокировки рекламы", "Ad blocking log", false)
-            .about("Для отчёта о фризах. Файл в Загрузках, без токенов",
-                    "For freeze reports. A file in Downloads, no tokens");
+            .about("Плеер, смена каналов и загрузка эмоутов. Файл в Загрузках, без токенов",
+                    "Player, channel switches and emote loading. A file in Downloads, no tokens");
 
     /** Diagnostics: UI frames, our hooks' cost and main-thread stalls to a file (UiStallLog). */
     public static final Toggle BAN_DIAG_LOG = new Toggle("ban_diag_log", "Лог банов и удалений", "Bans and deletions log", false)

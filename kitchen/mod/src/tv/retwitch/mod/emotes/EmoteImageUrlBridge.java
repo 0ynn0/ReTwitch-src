@@ -38,8 +38,10 @@ public final class EmoteImageUrlBridge {
             if (raw == null) {
                 return null;
             }
+            EmoteLog.count(EmoteLog.Event.pickerUrls);
             return EmoteProxy.wrap(raw);
         } catch (Throwable t) {
+            EmoteLog.error("picker.url", t);
             Log.w(TAG, "resolve failed for emoticonId", t);
             CrashReporter.report(TAG, "resolve failed for emoticonId", t);
             return null;

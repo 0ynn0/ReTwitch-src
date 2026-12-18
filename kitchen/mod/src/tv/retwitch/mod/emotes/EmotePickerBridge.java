@@ -117,6 +117,7 @@ public final class EmotePickerBridge {
             }
             appendGroups(ctx[0], ctx[1], ctx[2], (List<Object>) list, cfg[0], cfg[1], cfg[2], cfg[3]);
         } catch (Throwable t) {
+            EmoteLog.error("picker.append", t);
             Log.w(TAG, "picker appendToList() failed", t);
             CrashReporter.report(TAG, "picker appendToList() failed", t);
         }
@@ -130,6 +131,7 @@ public final class EmotePickerBridge {
             return;
         }
         String channelId = ChannelTracker.getCurrentChannelId();
+        EmoteLog.count(EmoteLog.Event.pickerBuilds);
         List<EmoteCache.EmoteGroup> groups = EmoteCache.groupedMatches(channelId, MAX_PICKER_EMOTES);
         EmoteCache.EmoteGroup favorites = EmoteFavorites.group(channelId);
         favoritesModel = null;
@@ -156,6 +158,7 @@ public final class EmotePickerBridge {
             } else if (uiModel != null) {
                 sections.add(uiModel);
                 groupModels.add(uiModel);
+                EmoteLog.count(EmoteLog.Event.pickerSections);
             }
         }
         if (x2 != null) {
@@ -262,12 +265,14 @@ public final class EmotePickerBridge {
                             list.addAll(models);
                         }
                     } catch (Throwable t) {
+                        EmoteLog.error("picker.swap", t);
                         Log.w(TAG, "picker refreshSections() swap failed", t);
                         CrashReporter.report(TAG, "picker refreshSections() swap failed", t);
                     }
                 }
             });
         } catch (Throwable t) {
+            EmoteLog.error("picker.refresh", t);
             Log.w(TAG, "picker refreshSections() failed", t);
             CrashReporter.report(TAG, "picker refreshSections() failed", t);
         }

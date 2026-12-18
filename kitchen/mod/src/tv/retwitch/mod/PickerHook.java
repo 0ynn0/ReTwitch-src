@@ -600,9 +600,14 @@ public final class PickerHook {
         titles.add(provider + " Global");
 
         int position = findSectionPosition(adapter, titles);
+        if (tv.retwitch.mod.ads.VaftLog.isOn()) {
+            String id = ChannelTracker.getCurrentChannelId();
+            tv.retwitch.mod.ads.VaftLog.log("emotes picker " + provider + " position=" + position
+                    + " " + EmoteCache.diagnostics(id));
+        }
         if (position < 0) {
             // A failed or not yet finished load: kick it; refreshSections puts the section in.
-            EmoteCache.ensureChannelLoaded(ChannelTracker.getCurrentChannelId());
+            EmoteCache.ensureChannelLoaded(ChannelTracker.getCurrentChannelId(), "picker");
             Toast.makeText(ctx, Strings.pickf(
                     "ReTwitch: эмоуты %s ещё грузятся, откройте панель заново через пару секунд",
                     "ReTwitch: %s emotes are still loading, reopen the picker in a few seconds", provider),

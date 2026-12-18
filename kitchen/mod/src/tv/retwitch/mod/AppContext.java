@@ -24,6 +24,11 @@ public final class AppContext {
     private AppContext() {
     }
 
+    /** The application is passed to the mod before the launcher resolves the initial deep link. */
+    static void attach(Application application) {
+        if (application != null) cached = application;
+    }
+
     public static Context get() {
         Context context = cached;
         if (context != null) {

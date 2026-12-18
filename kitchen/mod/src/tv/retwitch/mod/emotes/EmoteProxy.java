@@ -125,6 +125,15 @@ public final class EmoteProxy {
         return url;
     }
 
+    /** Log only a known tunnel host, never the nested path or query. */
+    static String route(String url, String wrapped) {
+        if (url.equals(wrapped)) return "direct";
+        for (String base : CANDIDATE_BASES) {
+            if (wrapped.startsWith(base + "/")) return base.substring("https://".length());
+        }
+        return "unknown";
+    }
+
     /**
      * {@code url} through the working proxy host for code outside this package (Robotty's chat history, slow or
      * throttled directly from some networks), picking a host first: blocks, background threads only. Direct when

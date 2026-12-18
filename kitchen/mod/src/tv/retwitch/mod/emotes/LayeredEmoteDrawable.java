@@ -56,7 +56,7 @@ final class LayeredEmoteDrawable extends Drawable {
     }
 
     private Drawable layer(int index) {
-        Drawable source = EmoteImageCache.getIfReady(overlays.get(index).imageUrl);
+        Drawable source = EmoteImageCache.getEmoteIfReady(overlays.get(index));
         if (source != sources[index]) {
             sources[index] = source;
             Drawable d = source;

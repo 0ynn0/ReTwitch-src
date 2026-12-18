@@ -17,8 +17,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import tv.retwitch.mod.ChannelTracker;
 import tv.retwitch.mod.CrashReporter;
 import tv.retwitch.mod.Toggles;
+import tv.retwitch.mod.ads.VaftLog;
 
 /**
  * In-memory cache of third-party emote sets, keyed by Twitch's numeric
@@ -87,6 +89,10 @@ public final class EmoteCache {
      * chat message rather than only on channel-join.
      */
     public static void ensureChannelLoaded(String twitchUserId) {
+        ensureChannelLoaded(twitchUserId, "open");
+    }
+
+    public static void ensureChannelLoaded(String twitchUserId, String source) {
         if (twitchUserId == null || twitchUserId.isEmpty() || !EmoteSettings.isAnyProviderEnabled()) {
             return;
         }
@@ -99,7 +105,8 @@ public final class EmoteCache {
         if (channelLoading.putIfAbsent(twitchUserId, Boolean.TRUE) != null) {
             return;
         }
-        tv.retwitch.mod.ads.VaftLog.log("emotes queued for channel=" + twitchUserId);
+        VaftLog.log("emotes queued for channel=" + twitchUserId + " source=" + source
+                + " active=" + ChannelTracker.getCurrentChannelId());
         EXECUTOR.execute(new Runnable() {
             @Override
             public void run() {
@@ -119,6 +126,7 @@ public final class EmoteCache {
                     // Daemon background thread: an escaped throwable here would
                     // crash the whole app, so swallow anything fetchAll or the
                     // refresh nudge might still let through.
+                    EmoteLog.error("sets.channel", t);
                     Log.w(TAG, "channel emote load crashed (channel=" + twitchUserId + ")", t);
                     CrashReporter.report(TAG, "channel emote load crashed (channel=" + twitchUserId + ")", t);
                 } finally {
@@ -183,6 +191,7 @@ public final class EmoteCache {
         // Re-pick the fastest proxy host too -- the current one may be exactly
         // what the user is resetting because it went slow/unreachable.
         EmoteProxy.reset();
+        VaftLog.log("emote cache full reset (manual)");
         Log.i(TAG, "emote cache full reset (manual)");
         ensureGlobalLoaded();
         if (currentChannelId != null && !currentChannelId.isEmpty()) {
@@ -204,6 +213,7 @@ public final class EmoteCache {
                 channelCache.put(twitchUserId, new ProviderSets(sets.bttv, sets.ffz, sets.stv, -1, sets.partial));
             }
         }
+        VaftLog.log("emote sets refresh for channel=" + twitchUserId + " (manual)");
         Log.i(TAG, "emote sets refresh for channel=" + twitchUserId + " (manual)");
         ensureGlobalLoaded();
         ensureChannelLoaded(twitchUserId);
@@ -223,6 +233,7 @@ public final class EmoteCache {
         EmoteImageCache.clear();
         EmoteHttp.clearDiskCache();
         EmoteProxy.reset();
+        VaftLog.log("emote cache reset for channel=" + twitchUserId + " (manual)");
         Log.i(TAG, "emote cache reset for channel=" + twitchUserId + " (manual)");
         ensureGlobalLoaded();
         if (twitchUserId != null && !twitchUserId.isEmpty()) {
@@ -263,6 +274,7 @@ public final class EmoteCache {
                 } catch (Throwable t) {
                     // Daemon background thread -- never let a throwable escape
                     // (see ensureChannelLoaded).
+                    EmoteLog.error("sets.global", t);
                     Log.w(TAG, "global emote load crashed", t);
                     CrashReporter.report(TAG, "global emote load crashed", t);
                 } finally {
@@ -281,7 +293,7 @@ public final class EmoteCache {
         RETRY_HANDLER.postDelayed(new Runnable() {
             @Override
             public void run() {
-                ensureChannelLoaded(tv.retwitch.mod.ChannelTracker.getCurrentChannelId());
+                ensureChannelLoaded(ChannelTracker.getCurrentChannelId(), "retry");
             }
         }, RETRY_MS + 1000);
     }
@@ -492,8 +504,8 @@ public final class EmoteCache {
                 }
             }
         }
-        tv.retwitch.mod.ads.VaftLog.log("emotes loaded (" + scope + "): bttv=" + bttv.size() + " ffz=" + ffz.size()
-                + " 7tv=" + stv.size() + " partial=" + failed);
+        VaftLog.log("emotes loaded (" + scope + "): bttv=" + bttv.size() + " ffz=" + ffz.size()
+                + " 7tv=" + stv.size() + " partial=" + failed + " active=" + ChannelTracker.getCurrentChannelId());
         Log.i(TAG, "fetched emotes (" + scope + "): bttv=" + bttv.size() + " ffz=" + ffz.size() + " 7tv=" + stv.size()
                 + (failed ? " (partial, retry in " + RETRY_MS / 1000 + " s)" : ""));
         return new ProviderSets(bttv, ffz, stv, System.currentTimeMillis(), failed);
@@ -513,7 +525,7 @@ public final class EmoteCache {
             // or bogus body), and this runs on a background thread whose
             // uncaught throwables would otherwise crash the whole app.
             Log.w(TAG, providerName + " fetch failed (" + scope + "): " + e);
-            tv.retwitch.mod.ads.VaftLog.log("emotes " + providerName + " failed (" + scope + "): "
+            VaftLog.log("emotes " + providerName + " failed (" + scope + "): "
                     + e.getClass().getSimpleName() + (e instanceof EmoteHttp.HttpError ? " HTTP " + ((EmoteHttp.HttpError) e).code : ""));
         }
         if (EmoteProxy.switches() == switches) {
@@ -524,6 +536,7 @@ public final class EmoteCache {
         try {
             return fetch.run();
         } catch (Throwable e) {
+            EmoteLog.error("sets.retry provider=" + providerName + " scope=" + scope, e);
             Log.w(TAG, providerName + " fetch failed again (" + scope + "): " + e);
             return null;
         }

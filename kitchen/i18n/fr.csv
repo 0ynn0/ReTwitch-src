@@ -1545,7 +1545,7 @@ Latency is the same as without ad blocking,"Задержка такая же, к
 Show the ad blocking label,Показывать плашку блокировки,Afficher l’indication de blocage des publicités,Toggles.java:1153
 A label on the video during an ad break,"Надпись на видео, пока идёт подмена",Un libellé sur la vidéo pendant une coupure publicitaire,Toggles.java:1154
 Ad blocking log,Лог блокировки рекламы,Journal de blocage des publicités,Toggles.java:1159
-"For freeze reports. A file in Downloads, no tokens","Для отчёта о фризах. Файл в Загрузках, без токенов","Pour les rapports de blocage. Un fichier dans Téléchargements, sans jetons",Toggles.java:1160
+"Player, channel switches and emote loading. A file in Downloads, no tokens","Плеер, смена каналов и загрузка эмоутов. Файл в Загрузках, без токенов","Lecteur, changements de chaîne et chargement des emotes. Un fichier dans Téléchargements, sans jetons",Toggles.java:1168
 Bans and deletions log,Лог банов и удалений,Journal des bannissements et des suppressions,Toggles.java:1164
 For reports of vanished messages. A file in Downloads,Для отчёта о пропавших сообщениях. Файл в Загрузках,Pour les rapports de messages disparus. Un fichier dans Téléchargements,Toggles.java:1165
 UI stall log,Лог подвисаний,Journal des blocages de l'interface,Toggles.java:1168

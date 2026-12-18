@@ -96,6 +96,7 @@ public final class EmoteChatHook {
             try {
                 refreshBoundViews();
             } catch (Throwable t) {
+                EmoteLog.error("refresh.pass", t);
                 Log.w(TAG, "refresh pass crashed", t);
                 CrashReporter.report(TAG, "refresh pass crashed", t);
             }
@@ -146,6 +147,7 @@ public final class EmoteChatHook {
             SpannableStringBuilder builder = buildInjected(original, ChannelTracker.getCurrentChannelId(), sender);
             return builder != null ? new SpannedString(builder) : original;
         } catch (Throwable t) {
+            EmoteLog.error("chat.inject", t);
             Log.w(TAG, "injectThirdPartyEmotes failed; leaving message unmodified", t);
             CrashReporter.report(TAG, "injectThirdPartyEmotes failed; leaving message unmodified", t);
             return original;
@@ -167,6 +169,7 @@ public final class EmoteChatHook {
      * {@code sender} (Twitch user id, or null) gets its 7TV personal emotes.
      */
     private static SpannableStringBuilder buildInjected(Spanned original, String channelId, String sender) {
+        EmoteLog.count(EmoteLog.Event.scans);
         String text = original.toString();
         int length = text.length();
         boolean modifiersOn = EmoteSettings.isModifiersEnabled();
@@ -207,9 +210,12 @@ public final class EmoteChatHook {
             // The body builder knows the sender even for /me, which has no "name: " in the bound row.
             String owner = sender == null && previous != null ? previous.sender : sender;
             Emote emote = nativeBase != null ? nativeBase : lookup(word, channelId, owner);
-            if (emote == null || (hasBlockingSpan(current, start, end)
+            if (emote == null) continue;
+            if (nativeBase == null) EmoteLog.count(EmoteLog.Event.matches);
+            if (hasBlockingSpan(current, start, end)
                     && !(previous != null && ownBaseOnly(current, start, end, previous))
-                    && !(nativeBase != null && previous == null && nativeBaseOnly(current, start, end)))) {
+                    && !(nativeBase != null && previous == null && nativeBaseOnly(current, start, end))) {
+                if (nativeBase == null) EmoteLog.count(EmoteLog.Event.blocked);
                 continue;
             }
 
@@ -258,6 +264,7 @@ public final class EmoteChatHook {
             boolean sameBase = previous != null && previous.giant == giantWord
                     && emote.imageUrl.equals(previous.emote.imageUrl);
             if (sameBase && previous.sameGroup(groupStart, groupEnd, flags, trailing)) {
+                if (nativeBase == null) EmoteLog.count(EmoteLog.Event.reused);
                 i = groupEnd;
                 continue;
             }
@@ -267,12 +274,13 @@ public final class EmoteChatHook {
             }
             // Twitch only loads its placeholder while its own span is present. Keep it until
             // our CDN image is ready, just as for giant Twitch emotes.
-            Drawable rawBase = sameBase ? previous.rawBase : EmoteImageCache.getIfReady(emote.imageUrl);
+            Drawable rawBase = sameBase ? previous.rawBase : EmoteImageCache.getEmoteIfReady(emote);
             Drawable baseDrawable = rawBase;
             if (giantWord && baseDrawable != null) {
                 baseDrawable = new GiantDrawable(baseDrawable, emote.largeImageUrl);
             }
             if (baseDrawable == null) {
+                if (nativeBase == null) EmoteLog.count(EmoteLog.Event.waiting);
                 // Base not ready -- skip the WHOLE group (don't render its
                 // overlays/modifiers standalone); a later refresh pass retries
                 // once getIfReady's download lands.
@@ -323,6 +331,7 @@ public final class EmoteChatHook {
             builder.setSpan(replacement,
                     start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (nativeBase == null) {
+                EmoteLog.count(EmoteLog.Event.inserted);
                 applyClickSpan(builder, emote, overlays, start, end);
             }
             // Collapse the modifier/overlay words (and the spaces between them
@@ -644,6 +653,7 @@ public final class EmoteChatHook {
         Drawable rawBase;
         ClickableSpan[] nativeClicks;
         boolean zeroSpace;
+        boolean drawn;
 
         @Override
         public int getSize(android.graphics.Paint paint, CharSequence text, int start, int end,
@@ -655,6 +665,11 @@ public final class EmoteChatHook {
         public void draw(android.graphics.Canvas canvas, CharSequence text, int start, int end, float x,
                 int top, int y, int bottom, android.graphics.Paint paint) {
             super.draw(canvas, text, start, end, x - margin(paint), top, y, bottom, paint);
+            // Count the first completed draw of a third-party span, not every frame of its animation.
+            if (!drawn && emote != null && !nativeBase) {
+                drawn = true;
+                EmoteLog.firstDraw(emote.source);
+            }
         }
 
         private int margin(android.graphics.Paint paint) {
@@ -791,6 +806,7 @@ public final class EmoteChatHook {
             if (spanned == null || textView == null) {
                 return;
             }
+            EmoteLog.count(EmoteLog.Event.binds);
             BOUND_VIEWS.add(textView);
             applyFontScale(textView);
             LinkPreview.fitWidth(spanned, textView);
@@ -815,12 +831,14 @@ public final class EmoteChatHook {
                             tv.retwitch.mod.UserHistory.rendered(textView);
                         }
                     } catch (Throwable t) {
+                        EmoteLog.error("refresh.bound", t);
                         Log.w(TAG, "per-row refresh crashed", t);
                         CrashReporter.report(TAG, "per-row refresh crashed", t);
                     }
                 }
             });
         } catch (Throwable t) {
+            EmoteLog.error("chat.bind", t);
             Log.w(TAG, "onTextBound failed", t);
             CrashReporter.report(TAG, "onTextBound failed", t);
         }
@@ -846,6 +864,7 @@ public final class EmoteChatHook {
             ensureClickable(bound, view);
             return bound;
         } catch (Throwable t) {
+            EmoteLog.error("chat.notice", t);
             Log.w(TAG, "onNoticeBound failed", t);
             CrashReporter.report(TAG, "onNoticeBound failed", t);
             return body;
@@ -1223,6 +1242,7 @@ public final class EmoteChatHook {
     };
 
     private static void refreshBoundViews() {
+        EmoteLog.count(EmoteLog.Event.refreshes);
         if (BOUND_VIEWS.isEmpty()) {
             return;
         }
@@ -1239,6 +1259,7 @@ public final class EmoteChatHook {
                     view.addOnAttachStateChangeListener(REFRESH_ON_ATTACH);
                 }
             } catch (Throwable t) {
+                EmoteLog.error("refresh.row", t);
                 // A stale row must not abort the only refresh that delivers a late image to other rows.
                 Log.w(TAG, "row refresh failed", t);
                 CrashReporter.report(TAG, "row refresh failed", t);
@@ -1284,6 +1305,7 @@ public final class EmoteChatHook {
         SpannedString updated = new SpannedString(builder);
         LinkPreview.fitWidth(updated, textView);
         textView.setText(updated);
+        EmoteLog.count(EmoteLog.Event.rewritten);
         attachAnimatedHosts(updated, textView);
         ensureClickable(updated, textView);
         tv.retwitch.mod.UserHistory.rendered(textView);
